@@ -40,7 +40,7 @@ pnpm --filter bot db:migrate
 pnpm dev
 ```
 
-`pnpm dev` runs the bot and local test API together and reloads on code changes. The example environment points the bot at the local test API on port 8080.
+`pnpm dev` runs the bot and local test API together and reloads on code changes. The example environment points eBird requests to the test API on port 8080. The bot still connects to Discord using the configured bot token.
 
 If your test API is already running elsewhere, set `EBIRD_BASE_URL` and `EBIRD_TOKEN` in `apps/bot/.env` for that service and run `pnpm dev:bot`. This watches only the bot and its workspace dependencies.
 
@@ -75,14 +75,15 @@ Run one bot instance per database. During upgrades, stop the old instance before
 
 ## Testing
 
-Run `pnpm test` for workspace unit tests and mock eBird contract tests. The bot also has dedicated integration and end-to-end commands:
+Run `pnpm verify` for the same format, lint, type, and workspace unit checks as CI. The unit checks include the mock eBird API contract tests. Run `pnpm test:integration` for the full bot integration suite.
 
-```sh
-pnpm test:integration
-pnpm test:e2e
-```
+| Behavior | How to verify | Services used |
+| --- | --- | --- |
+| Scheduled alert delivery | `pnpm build && pnpm --filter bot test:integration effect-workers.spec.ts` runs the [worker integration tests](apps/bot/test/integration/effect-workers.spec.ts), which advance a controlled clock across a cron boundary and check the recorded delivery. | Postgres, a local eBird HTTP fixture, and a fake Discord sender. |
+| Compiled bot startup | `pnpm test:e2e` starts the compiled bot as a child process and checks startup suppression, Discord events, and shutdown. | Postgres and local Discord REST, Discord gateway, and eBird fixtures. CI separately smoke-tests the Docker image. |
+| Actual Discord delivery | Run `pnpm dev` with a test-bot token and a subscription in a private test channel. Confirm that an observation first returned by the mock eBird API after bootstrap appears in the channel. | Local Postgres and mock eBird API, plus live Discord. |
 
-The database suites use disposable Postgres databases through Testcontainers and need Docker. The end-to-end suite launches the compiled bot with local Discord and eBird fixtures. Run `pnpm --filter bot test:cov` to collect coverage from bot unit and integration tests.
+The automated database suites need no Discord or eBird credentials. They create disposable Postgres databases using Docker and Testcontainers by default. Set `TEST_PG_BASE_URL` to use an existing Postgres server with permission to create and drop test databases. Run `pnpm --filter bot test:cov` to collect coverage from bot unit and integration tests.
 
 ## Notes
 

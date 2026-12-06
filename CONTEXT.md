@@ -1,8 +1,15 @@
 # ScrubJay
 
-A Discord bot that alerts birding channels to notable eBird observations. Two
-pipelines, ingest and dispatch, share observations and delivery state through Postgres.
-In the Effect bot, ingest also signals dispatch through an in-process queue after each successful regional poll.
+A Discord bot that alerts birding channels to notable eBird observations. Ingest
+and dispatch run in the same bot process so each successful regional poll can
+wake dispatch through an in-process queue. PostgreSQL owns delivery state.
+
+## Code ownership
+
+- `packages/discord` owns the Discord REST API and gateway connections.
+- `packages/ebird` owns eBird wire schemas and the HTTP client.
+- `apps/bot` owns what to do with malformed eBird rows in [Ingest.ts](apps/bot/src/ingest/Ingest.ts) and how alerts appear in Discord in [EBirdAlertFormatter.ts](apps/bot/src/dispatch/EBirdAlertFormatter.ts).
+- `packages/shared` owns shared OpenTelemetry setup in [Otel.ts](packages/shared/src/Otel.ts).
 
 ## Language
 
@@ -19,7 +26,7 @@ An observation × channel pair that should be (or was) announced in Discord. Ide
 _Avoid_: notification, message
 
 **AlertQueue**:
-The deep dispatch module: decides which alerts are pending (matched, unfiltered, undelivered, with confirmation status) and records which were sent.
+The dispatch module that selects pending alerts with their confirmation status and records delivery outcomes.
 _Avoid_: dispatcher repository, deliveries service
 
 **Pending**:
@@ -27,7 +34,7 @@ An alert that matches an active subscription, is not species-filtered for that c
 _Avoid_: undelivered (delivery is only one of the three conditions)
 
 **Delivery**:
-The record that an alert was sent to a channel; the dedup ledger. Unique per (kind, alertId, channelId).
+The record of an alert's delivery outcome (`sent`, `suppressed`, `failed`, or `expired`). Unique per (kind, alertId, channelId).
 _Avoid_: sent log
 
 **Filter**:
@@ -45,14 +52,14 @@ The pipeline that pulls eBird data into Postgres on a schedule. Never talks to D
 The pipeline that turns pending alerts into Discord embeds and records deliveries. Never talks to eBird.
 
 **Bootstrap**:
-Startup pass that ingests everything and marks all pending alerts sent *without* sending, so a restart never floods channels.
+Startup pass that polls the regions in active subscriptions and records pending alerts as `suppressed` to prevent a flood of historical alerts on restart.
 
 ## Relationships
 
 - A **Subscription** belongs to one Discord channel; a channel may hold many.
 - An **Observation** becomes a **Pending** **Alert** for every channel whose **Subscription** matches, minus **Filter** hits and existing **Deliveries**.
-- The **AlertQueue** is the only reader/writer of **Pending** and **Delivery** semantics.
-- **Bootstrap** must finish before **Dispatch** runs (jobs wait on it).
+- Dispatch uses **AlertQueue** to select pending alerts and record their outcomes. Ingest and subscription setup can record suppressions when establishing a baseline.
+- **Bootstrap** must finish before **Dispatch** starts.
 
 ## Example dialogue
 
@@ -61,9 +68,7 @@ Startup pass that ingests everything and marks all pending alerts sent *without*
 
 ## Flagged ambiguities
 
-- "source" previously meant both an RSS feed and an eBird region to ingest. RSS is
-  deleted; "source" now only appears in `SourcesService` as the list of state codes
-  to ingest — candidate for renaming to **Region** when touched.
-- "delivered" vs "sent": a delivery row means *recorded*, not necessarily
-  successfully sent (send-then-record is at-least-once). Use **Delivery** for the
-  record, "sent" for the Discord side effect.
+- Use **Region** for an eBird area to poll. Ingest derives its list of state codes
+  from active subscriptions.
+- Use **Delivery** for the database record and "sent" for the Discord side effect.
+  A Discord send can be repeated if recording its outcome fails.

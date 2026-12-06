@@ -18,6 +18,7 @@
     "start": "turbo run bot#start",
     "test": "turbo run test",
     "test:e2e": "turbo run bot#test:e2e",
-    "test:integration": "turbo run bot#test:integration"
+    "test:integration": "turbo run bot#test:integration",
+    "verify": "pnpm run format-and-lint && pnpm run check-types && pnpm run test"
   }
 }
