@@ -24,6 +24,8 @@ const make = Effect.gen(function* () {
   const client = yield* EBirdClient;
   const store = yield* ObservationStore;
 
+  const recovering = new Set<string>();
+
   const fetchRegion = (region: string) =>
     Effect.gen(function* () {
       const rows = yield* client.recentNotable(region);
@@ -43,7 +45,12 @@ const make = Effect.gen(function* () {
   const ingestRegion = (region: string, observations: EBirdObservation[]) =>
     Effect.gen(function* () {
       const batch = transformObservations(observations);
-      const suppressed = yield* store.save(region, batch);
+      const suppressed = yield* store.save(
+        region,
+        batch,
+        recovering.has(region),
+      );
+      recovering.delete(region);
       if (suppressed > 0) {
         yield* Metric.update(suppressedAlerts, suppressed);
       }
@@ -95,9 +102,10 @@ const make = Effect.gen(function* () {
         fetchRegion(region).pipe(
           Effect.flatMap((observations) => ingestRegion(region, observations)),
           Effect.andThen(onRegionSuccess),
-          Effect.catch((error) =>
-            Effect.logError("eBird ingest failed", { error, region }),
-          ),
+          Effect.catch((error) => {
+            recovering.add(region);
+            return Effect.logError("eBird ingest failed", { error, region });
+          }),
         ),
       ),
   };

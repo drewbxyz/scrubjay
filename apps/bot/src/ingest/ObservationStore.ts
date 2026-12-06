@@ -34,7 +34,7 @@ function excluded(column: { name: string }) {
 const make = Effect.gen(function* () {
   const db = yield* Database;
 
-  const save = (region: string, batch: Observation[]) =>
+  const save = (region: string, batch: Observation[], recovering = false) =>
     Effect.gen(function* () {
       const locationRows = [
         ...new Map(
@@ -127,7 +127,8 @@ const make = Effect.gen(function* () {
               });
           }
 
-          if (initialized.length === 0) return 0;
+          const initial = initialized.length > 0;
+          if (!initial && !recovering) return 0;
 
           // Publish the initial observations and their suppression together.
           // This also covers observations already stored before a failed bootstrap.
@@ -157,7 +158,15 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 )
-                .where(eq(locations.stateCode, region)),
+                .where(
+                  and(
+                    eq(locations.stateCode, region),
+                    // created_at defaults to the transaction timestamp and is preserved on upsert.
+                    initial
+                      ? undefined
+                      : sql`${observations.createdAt} = CURRENT_TIMESTAMP::timestamp`,
+                  ),
+                ),
             )
             .onConflictDoNothing();
           return rowCount;
