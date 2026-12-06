@@ -34,8 +34,6 @@ const regions = catalog.states
   })
   .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
 
-type SearchRegion = Omit<(typeof regions)[number], "stateCode">;
-
 const regionsByCode = new Map(
   regions.map((region) => [region.choice.value, region]),
 );
@@ -47,11 +45,23 @@ export function subscriptionRegionLabel(regionCode: string) {
   return regionsByCode.get(code)?.choice.name ?? code;
 }
 
-const normalizeQuery = (input: string) =>
-  normalize(input)
+export function suggestSubscriptionRegions(
+  input: string,
+  allowsState: (stateCode: string) => boolean,
+) {
+  const query = normalize(input)
     .replace(/\bcounty\b/g, "")
     .replace(/ +/g, " ")
     .trim();
+  if (!query) return [];
+
+  return matchingChoices(
+    regions.filter(({ stateCode }) => allowsState(stateCode)),
+    query,
+  );
+}
+
+type SearchRegion = Omit<(typeof regions)[number], "stateCode">;
 
 function matchingChoices(candidates: SearchRegion[], query: string) {
   if (!query)
@@ -79,18 +89,6 @@ function matchingChoices(candidates: SearchRegion[], query: string) {
   return [...exact, ...prefixes, ...matches].slice(0, CHOICE_LIMIT);
 }
 
-export function suggestSubscriptionRegions(
-  input: string,
-  allowsState: (stateCode: string) => boolean,
-) {
-  const query = normalizeQuery(input);
-  if (!query) return [];
-  return matchingChoices(
-    regions.filter(({ stateCode }) => allowsState(stateCode)),
-    query,
-  );
-}
-
 export function suggestRemovalRegions(input: string, regionCodes: string[]) {
   const candidates = regionCodes
     .map((code) => {
@@ -105,5 +103,9 @@ export function suggestRemovalRegions(input: string, regionCodes: string[]) {
       };
     })
     .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
-  return matchingChoices(candidates, normalizeQuery(input));
+  const query = normalize(input)
+    .replace(/\bcounty\b/g, "")
+    .replace(/ +/g, " ")
+    .trim();
+  return matchingChoices(candidates, query);
 }
