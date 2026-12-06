@@ -1,5 +1,5 @@
 import type { EBirdObservation } from "@scrubjay/ebird";
-import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
+import { EBirdClient, EBirdCooldownError } from "@scrubjay/ebird/EBirdClient";
 import { eq } from "drizzle-orm";
 import { Context, Effect, Layer, Metric } from "effect";
 import { Database } from "../db/Database.ts";
@@ -68,7 +68,10 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const forRegions = <E>(run: (region: string) => Effect.Effect<void, E>) =>
+  const forRegions = <E>(
+    run: (region: string) => Effect.Effect<void, E>,
+    concurrency = 1,
+  ) =>
     Effect.gen(function* () {
       const subscriptions = yield* db
         .selectDistinct({ region: channelEBirdSubscriptions.stateCode })
@@ -80,7 +83,10 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("No eBird sources configured");
       }
 
-      for (const { region } of sources) yield* run(region);
+      yield* Effect.forEach(sources, ({ region }) => run(region), {
+        concurrency,
+        discard: true,
+      });
     });
 
   return {
@@ -101,15 +107,24 @@ const make = Effect.gen(function* () {
       }),
     ),
     poll: (onRegionSuccess: Effect.Effect<void>) =>
-      forRegions((region) =>
-        fetchRegion(region).pipe(
-          Effect.flatMap((observations) => ingestRegion(region, observations)),
-          Effect.andThen(onRegionSuccess),
-          Effect.catch((error) => {
-            recovering.add(region);
-            return Effect.logError("eBird ingest failed", { error, region });
-          }),
-        ),
+      forRegions(
+        (region) =>
+          fetchRegion(region).pipe(
+            Effect.flatMap((observations) =>
+              ingestRegion(region, observations),
+            ),
+            Effect.andThen(onRegionSuccess),
+            Effect.catch((error) => {
+              if (error instanceof EBirdCooldownError) {
+                return Effect.logDebug("Deferred eBird poll during cooldown", {
+                  region,
+                });
+              }
+              recovering.add(region);
+              return Effect.logError("eBird ingest failed", { error, region });
+            }),
+          ),
+        2,
       ),
   };
 });

@@ -1,6 +1,7 @@
 import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { sql } from "drizzle-orm";
-import { ConfigProvider, Effect, Layer, ManagedRuntime } from "effect";
+import { ConfigProvider, Effect, Fiber, Layer, ManagedRuntime } from "effect";
+import { TestClock } from "effect/testing";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -296,6 +297,71 @@ it("reestablishes a suppressed baseline after a failed bootstrap fetch for an in
       }),
     ]);
   } finally {
+    await runtime.dispose();
+  }
+});
+
+it("polls two states at once and leaves observations from a cooldown-skipped state pending", async () => {
+  const runtime = makeRuntime();
+  const states = ["US-CA", "US-OR", "US-WA"];
+  const regionFromUrl = (url: URL) => {
+    const region = url.pathname.split("/")[4];
+    if (!region) throw new Error(`Missing eBird region in ${url.pathname}`);
+    return region;
+  };
+  const release = Promise.withResolvers<void>();
+  try {
+    for (const state of states)
+      await runtime.runPromise(subscribe(state, state));
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now());
+        fetchEBird.mockImplementation(async () => snapshot());
+        yield* bootstrap;
+        fetchEBird.mockClear();
+        fetchEBird.mockImplementation(async () => {
+          await release.promise;
+          return new Response(null, {
+            headers: { "Retry-After": "60" },
+            status: 429,
+          });
+        });
+
+        const limitedPoll = yield* Effect.forkChild(poll);
+        yield* Effect.promise(() =>
+          vi.waitFor(() => expect(fetchEBird).toHaveBeenCalledTimes(2)),
+        );
+        release.resolve();
+        yield* Fiber.join(limitedPoll);
+
+        const requested = fetchEBird.mock.calls.map(([url]) =>
+          regionFromUrl(url),
+        );
+        expect(requested).toHaveLength(2);
+        const skipped = states.filter((state) => !requested.includes(state));
+        expect(skipped).toHaveLength(1);
+
+        yield* TestClock.adjust("60 seconds");
+        fetchEBird.mockImplementation(async (url) => {
+          const region = regionFromUrl(url);
+          return Response.json([
+            {
+              ...observation(region),
+              locId: `L-${region}`,
+              subnational1Code: region,
+              subnational2Code: `${region}-001`,
+            },
+          ]);
+        });
+        yield* poll;
+
+        const queue = yield* AlertQueue;
+        const pending = yield* queue.pendingEBirdAlerts();
+        expect(pending.map(({ subId }) => subId)).toEqual(skipped);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  } finally {
+    release.resolve();
     await runtime.dispose();
   }
 });

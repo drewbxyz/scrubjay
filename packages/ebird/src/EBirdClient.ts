@@ -19,6 +19,14 @@ const Taxon = Schema.Struct({
 });
 const decodeTaxonomy = Schema.decodeUnknownSync(Schema.Array(Taxon));
 
+export class EBirdCooldownError extends Error {
+  override readonly name = "EBirdCooldownError";
+
+  constructor() {
+    super("eBird rate-limit cooldown is active");
+  }
+}
+
 const make = Effect.gen(function* () {
   const baseUrl = yield* Config.String("EBIRD_BASE_URL").pipe(
     Config.withDefault("https://api.ebird.org/"),
@@ -30,9 +38,7 @@ const make = Effect.gen(function* () {
   const recentNotable = (region: string) =>
     Effect.gen(function* () {
       if ((yield* Clock.currentTimeMillis) < rateLimitedUntil) {
-        return yield* Effect.fail(
-          new Error("eBird rate-limit cooldown is active"),
-        );
+        return yield* Effect.fail(new EBirdCooldownError());
       }
       const data = yield* Effect.tryPromise(async (signal) => {
         const url = new URL(
