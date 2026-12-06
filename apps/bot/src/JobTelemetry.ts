@@ -5,7 +5,7 @@ const duration = Metric.histogram("scrubjay.job.duration", {
   boundaries: [5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 10000],
   description: "Job run duration",
 });
-const runs = Metric.counter("scrubjay.job.runs", {
+export const jobRuns = Metric.counter("scrubjay.job.runs", {
   description: "Job runs by outcome",
 });
 
@@ -19,7 +19,7 @@ export const withJobTelemetry =
       ),
       Effect.onExit((exit) =>
         Metric.update(
-          Metric.withAttributes(runs, {
+          Metric.withAttributes(jobRuns, {
             job_name: job,
             status: Exit.isSuccess(exit) ? "ok" : "error",
           }),

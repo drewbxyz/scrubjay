@@ -34,7 +34,7 @@ An alert that matches an active subscription, is not species-filtered for that c
 _Avoid_: undelivered (delivery is only one of the three conditions)
 
 **Delivery**:
-The record of an alert's delivery outcome (`sent`, `suppressed`, `failed`, or `expired`). Unique per (kind, alertId, channelId).
+The record of an alert's delivery outcome (`sent`, `suppressed`, or `failed`). Historical records can also have status `expired`. Unique per (kind, alertId, channelId).
 _Avoid_: sent log
 
 **Filter**:

@@ -1,6 +1,5 @@
 import { defineRelations, sql } from "drizzle-orm";
 import {
-  bigint,
   boolean,
   check,
   index,
@@ -72,13 +71,6 @@ export const observations = pgTable(
     index("obs_species_location_date_idx").on(t.speciesCode, t.locId, t.obsDt),
   ],
 );
-
-export const expirySweep = pgTable("expiry_sweep", {
-  coveredFrom: timestamp("covered_from"),
-  coveredThrough: timestamp("covered_through"),
-  revision: bigint("revision", { mode: "bigint" }).notNull().default(0n),
-  singleton: boolean("singleton").primaryKey().default(true),
-});
 
 export const initializedEBirdRegions = pgTable("initialized_ebird_regions", {
   stateCode: text("state_code").primaryKey(),

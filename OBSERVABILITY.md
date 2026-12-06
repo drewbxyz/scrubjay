@@ -97,12 +97,7 @@ and every log line shows up as a log record.
 
 ## Metric semantics
 
-**`scrubjay_dispatch_alerts_total` by `status`:** `transient` counts retry
-attempts, not unique alerts — one alert failing transiently over K ticks
-increments `transient` K times and may later also increment `sent`.
-`sent + failed + transient + expired` is therefore NOT a partition of unique
-alerts. A stacked or percentage panel over `status` should treat
-`transient`/`expired` as attempt-rate signals, not shares of a total.
+The `transient` status on `scrubjay_dispatch_alerts_total` counts retry attempts. One alert can increment it several times before incrementing `sent`. Alerts that age out before dispatch are skipped without a delivery record or outcome metric.
 
 The `scrubjay.*` OTel instrument names reach Prometheus with the standard
 OTLP→Prometheus mangling (dots → `_`; counters gain a `_total` suffix;

@@ -22,9 +22,7 @@ describe("Effect alert queue", () => {
   let db: TestDb;
   let pool: Pool;
 
-  const runQueue = <A, E>(
-    run: (queue: typeof EffectAlertQueue.Service) => Effect.Effect<A, E>,
-  ) => {
+  const readEffectQueue = (since?: Date) => {
     const config = ConfigProvider.layer(
       ConfigProvider.fromUnknown({
         DATABASE_URL: pool.options.connectionString,
@@ -33,7 +31,7 @@ describe("Effect alert queue", () => {
     return Effect.runPromise(
       Effect.gen(function* () {
         const queue = yield* EffectAlertQueue;
-        return yield* run(queue);
+        return yield* queue.pendingEBirdAlerts(since);
       }).pipe(
         Effect.provide(
           AlertQueueLive.pipe(
@@ -44,9 +42,6 @@ describe("Effect alert queue", () => {
       ),
     );
   };
-
-  const readEffectQueue = (since?: Date) =>
-    runQueue((queue) => queue.pendingEBirdAlerts(since));
 
   beforeAll(async () => {
     ({ db, pool } = await createTestDb());
@@ -159,78 +154,6 @@ describe("Effect alert queue", () => {
       videoCount: 4,
     });
     expect(await readEffectQueue()).toHaveLength(12);
-  });
-
-  it("revisits previously swept history when eligibility changes", async () => {
-    const through = new Date("2026-07-07T12:00:00Z");
-    const floor = new Date("2026-06-30T12:00:00Z");
-    const createdAt = new Date("2026-07-05T12:00:00Z");
-    const sweep = () => runQueue((queue) => queue.sweepExpired(through, floor));
-    await seedLocation(db);
-    await seedObservation(db, { createdAt });
-    await seedObservation(db, { createdAt: floor, subId: "at-floor" });
-    await seedFilter(db);
-    expect(await sweep()).toEqual([]);
-    await seedSubscription(db);
-    expect(await sweep()).toEqual([]);
-    await pool.query("DELETE FROM filtered_species");
-    const first = [{ alertId: "verfly:S001", channelId: "CH1" }];
-    expect(await sweep()).toEqual(first);
-    expect(await sweep()).toEqual([]);
-    await pool.query("DELETE FROM deliveries");
-    expect(await sweep()).toEqual(first);
-
-    await seedSubscription(db, { channelId: "CH2", countyCode: "new" });
-    expect(await sweep()).toEqual([]);
-    await pool.query("UPDATE locations SET county_code = 'new'");
-    expect(await sweep()).toEqual([{ ...first[0], channelId: "CH2" }]);
-    await seedObservation(db, { createdAt, subId: "late" });
-    expect(await sweep()).toEqual([
-      { alertId: "verfly:late", channelId: "CH2" },
-    ]);
-    expect(await sweep()).toEqual([]);
-  });
-
-  it("keeps a concurrent backdated insert eligible when a sweep finishes", async () => {
-    const through = new Date("2026-07-07T12:00:00Z");
-    const floor = new Date("2026-06-30T12:00:00Z");
-    const sweep = () => runQueue((queue) => queue.sweepExpired(through, floor));
-    await seedLocation(db);
-    await seedSubscription(db);
-    await seedObservation(db, { createdAt: floor });
-    expect(await sweep()).toEqual([]);
-    const writer = await pool.connect();
-    try {
-      await writer.query("BEGIN");
-      await writer.query(`INSERT INTO observations
-        SELECT (jsonb_populate_record(o, '{"sub_id":"late","created_at":"2026-07-03 12:00:00.000999"}')).*
-        FROM observations o WHERE sub_id = 'S001'`);
-      const {
-        rows: [writerSession],
-      } = await writer.query("SELECT pg_backend_pid() AS pid");
-      const pass = sweep();
-      try {
-        await expect
-          .poll(async () => {
-            const { rows } = await pool.query(
-              `SELECT EXISTS (
-            SELECT FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
-          ) AS waiting`,
-              [writerSession.pid],
-            );
-            return rows[0].waiting;
-          })
-          .toBe(true);
-      } finally {
-        await writer.query("COMMIT");
-        await pass;
-      }
-      expect(await sweep()).toEqual([
-        { alertId: "verfly:late", channelId: "CH1" },
-      ]);
-    } finally {
-      writer.release(true);
-    }
   });
 
   it("caps reads at 5,000 pending channel alerts and breaks the tie at the boundary", async () => {

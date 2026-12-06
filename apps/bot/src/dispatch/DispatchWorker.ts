@@ -24,7 +24,6 @@ import { classifySendError } from "./DiscordSendError.js";
 import { type DispatchPlan, planEBirdAlerts } from "./EBirdAlertFormatter.js";
 
 const DISPATCH_WINDOW_MS = 15 * 60 * 1000;
-const SWEEP_FLOOR_MS = 7 * 24 * 60 * 60 * 1000;
 const SEND_CONCURRENCY = 4;
 const RETRY_DELAY_MS = 60_000;
 
@@ -33,9 +32,7 @@ const failedAlerts = Metric.withAttributes(alertOutcomes, { status: "failed" });
 const transientAlerts = Metric.withAttributes(alertOutcomes, {
   status: "transient",
 });
-const expiredAlerts = Metric.withAttributes(alertOutcomes, {
-  status: "expired",
-});
+type RetryWindow = { retryAt: number; expiresAt: number };
 
 const expiresAt = (alert: PendingAlertRow) =>
   alert.createdAtCeilingMs + DISPATCH_WINDOW_MS;
@@ -54,7 +51,7 @@ const RecordSent = Request.of<RecordSent>();
 
 const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
   pending: PendingAlertRow[],
-  retryTimes: Map<string, number>,
+  retryTimes: Map<string, RetryWindow>,
   goneChannels: Set<string>,
 ) {
   const queue = yield* AlertQueue;
@@ -101,7 +98,7 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
                 const active = planned.alerts.filter(
                   (alert) =>
                     expiresAt(alert) > now &&
-                    (retryTimes.get(alertKey(alert)) ?? 0) <= now,
+                    (retryTimes.get(alertKey(alert))?.retryAt ?? 0) <= now,
                 );
                 const plan =
                   active.length === planned.alerts.length
@@ -122,10 +119,10 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
             const retry = Effect.gen(function* () {
               const failedAt = yield* Clock.currentTimeMillis;
               for (const alert of plan.alerts) {
-                retryTimes.set(
-                  alertKey(alert),
-                  Math.min(expiresAt(alert), failedAt + RETRY_DELAY_MS),
-                );
+                retryTimes.set(alertKey(alert), {
+                  expiresAt: expiresAt(alert),
+                  retryAt: failedAt + RETRY_DELAY_MS,
+                });
               }
             });
 
@@ -181,15 +178,16 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
   );
 });
 
-export const dispatch = Effect.fn("DispatchWorker.pass")(function* (
-  retryTimes: Map<string, number>,
+const dispatch = Effect.fn("DispatchWorker.pass")(function* (
+  retryTimes: Map<string, RetryWindow>,
 ) {
   const queue = yield* AlertQueue;
   const health = yield* HealthState;
   yield* health.recordDispatchTick;
   const started = yield* Clock.currentTimeMillis;
-  for (const [key, deadline] of retryTimes) {
-    if (deadline <= started) retryTimes.delete(key);
+  for (const [key, window] of retryTimes) {
+    if (window.retryAt <= started || window.expiresAt <= started)
+      retryTimes.delete(key);
   }
   const goneChannels = new Set<string>();
   let after: PendingAlertRow | undefined;
@@ -206,21 +204,11 @@ export const dispatch = Effect.fn("DispatchWorker.pass")(function* (
     after = pending.at(-1);
   }
 
-  const sweptAt = yield* Clock.currentTimeMillis;
-  const since = new Date(sweptAt - DISPATCH_WINDOW_MS);
-  const expired = yield* queue.sweepExpired(
-    since,
-    new Date(since.getTime() - SWEEP_FLOOR_MS),
-  );
-  yield* Metric.update(expiredAlerts, expired.length);
-  for (const alert of expired) {
-    yield* Effect.logWarning(
-      `Alert ${alert.alertId} for channel ${alert.channelId} expired unsent`,
-    );
-  }
   let retryAt: number | undefined;
-  for (const deadline of retryTimes.values()) {
-    retryAt = Math.min(retryAt ?? deadline, deadline);
+  for (const window of retryTimes.values()) {
+    if (window.retryAt < window.expiresAt) {
+      retryAt = Math.min(retryAt ?? window.retryAt, window.retryAt);
+    }
   }
   return retryAt;
 });
@@ -240,7 +228,7 @@ export const DispatchWorkerLive = Layer.effect(
     // for either that signal or the deadline left by unresolved work.
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        const retryTimes = new Map<string, number>();
+        const retryTimes = new Map<string, RetryWindow>();
         let retryAt: number | undefined;
         for (;;) {
           const take = Queue.take(wakeups);
