@@ -92,45 +92,4 @@ describe("SubscriptionsRepository", () => {
       expect(result[0]?.channelId).toBe(subscription.channelId);
     });
   });
-
-  describe("listSubscriptions", () => {
-    it("returns all subscriptions when no filter is given", async () => {
-      await seedSubscription(db, { channelId: "CH1" });
-      await seedSubscription(db, { channelId: "CH2", stateCode: "US-AZ" });
-      const all = await repo.listSubscriptions();
-      expect(all).toHaveLength(2);
-    });
-
-    it("filters by channelId and stateCode", async () => {
-      await seedSubscription(db, { channelId: "CH1", stateCode: "US-CA" });
-      await seedSubscription(db, { channelId: "CH2", stateCode: "US-AZ" });
-      expect(await repo.listSubscriptions({ channelId: "CH1" })).toHaveLength(
-        1,
-      );
-      expect(await repo.listSubscriptions({ stateCode: "US-AZ" })).toHaveLength(
-        1,
-      );
-    });
-  });
-
-  describe("setSubscriptionActive", () => {
-    it("toggles active and returns the updated row, undefined when absent", async () => {
-      const sub = await seedSubscription(db, { active: true });
-      const key = {
-        channelId: sub.channelId,
-        countyCode: sub.countyCode,
-        stateCode: sub.stateCode,
-      };
-      const updated = await repo.setSubscriptionActive(key, false);
-      expect(updated?.active).toBe(false);
-      expect(updated?.channelId).toBe(sub.channelId);
-      const [row] = await repo.listSubscriptions({
-        channelId: sub.channelId,
-      });
-      expect(row?.active).toBe(false);
-      expect(
-        await repo.setSubscriptionActive({ ...key, channelId: "NOPE" }, true),
-      ).toBeUndefined();
-    });
-  });
 });

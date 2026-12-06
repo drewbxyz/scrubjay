@@ -2,10 +2,10 @@ import type { Discord } from "dfx";
 
 import type { PendingEBirdAlert } from "./AlertQueue.js";
 
-type AlertGroup = [PendingEBirdAlert, ...PendingEBirdAlert[]];
+type AlertGroup<Alert = PendingEBirdAlert> = [Alert, ...Alert[]];
 
-export type DispatchPlan = {
-  alerts: AlertGroup;
+export type DispatchPlan<Alert = PendingEBirdAlert> = {
+  alerts: AlertGroup<Alert>;
   channelId: string;
   message: Discord.MessageCreateRequest;
 };
@@ -13,10 +13,10 @@ export type DispatchPlan = {
 /**
  * Build one Discord embed per channel, species, and location group.
  */
-export function planEBirdAlerts(
-  pending: readonly PendingEBirdAlert[],
-): DispatchPlan[] {
-  const groups = new Map<string, AlertGroup>();
+export function planEBirdAlerts<Alert extends PendingEBirdAlert>(
+  pending: readonly Alert[],
+): DispatchPlan<Alert>[] {
+  const groups = new Map<string, AlertGroup<Alert>>();
   for (const alert of pending) {
     const key = `${alert.channelId}:${alert.speciesCode}:${alert.locId}`;
     const group = groups.get(key);

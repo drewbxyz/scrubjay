@@ -12,7 +12,7 @@ import {
 } from "../db/schema.js";
 
 const CONFIRMED_WINDOW_DAYS = 7;
-const PENDING_ALERT_LIMIT = 5_000;
+export const PENDING_ALERT_LIMIT = 5_000;
 const DELIVERY_BATCH_SIZE = 1_000;
 
 const confirmedObservation = alias(observations, "confirmed_obs");
@@ -46,25 +46,27 @@ export type AlertRef = {
 };
 
 type ExpiredAlert = { alertId: string; channelId: string };
+type PendingAlertCursor = AlertRef & { createdAtCursor: string };
 
 const make = Effect.gen(function* () {
   const db = yield* Database;
 
-  const pendingEBirdAlerts = (since?: Date) =>
-    db
-      .select({
-        audioCount: observations.audioCount,
-        channelId: channelEBirdSubscriptions.channelId,
-        comName: observations.comName,
-        county: locations.county,
-        createdAt: observations.createdAt,
-        howMany: observations.howMany,
-        isPrivate: locations.isPrivate,
-        locationName: locations.name,
-        locId: observations.locId,
-        obsDt: observations.obsDt,
-        photoCount: observations.photoCount,
-        recentlyConfirmed: sql<boolean>`exists (
+  const pendingAlertFields = {
+    audioCount: observations.audioCount,
+    channelId: channelEBirdSubscriptions.channelId,
+    comName: observations.comName,
+    county: locations.county,
+    createdAt: observations.createdAt,
+    createdAtCeilingMs: sql<number>`ceil(extract(epoch from ${observations.createdAt}) * 1000)::double precision`,
+    // A JavaScript Date would truncate PostgreSQL's microseconds.
+    createdAtCursor: sql<string>`${observations.createdAt}::text`,
+    howMany: observations.howMany,
+    isPrivate: locations.isPrivate,
+    locationName: locations.name,
+    locId: observations.locId,
+    obsDt: observations.obsDt,
+    photoCount: observations.photoCount,
+    recentlyConfirmed: sql<boolean>`exists (
           select 1
           from ${observations} as ${sql.identifier("confirmed_obs")}
           where ${confirmedObservation.speciesCode} = ${observations.speciesCode}
@@ -73,18 +75,34 @@ const make = Effect.gen(function* () {
             and ${confirmedObservation.obsReviewed} = true
             and ${confirmedObservation.obsDt} > now() - make_interval(days => ${CONFIRMED_WINDOW_DAYS})
         )`,
-        sciName: observations.sciName,
-        speciesCode: observations.speciesCode,
-        state: locations.state,
-        subId: observations.subId,
-        videoCount: observations.videoCount,
-      })
+    sciName: observations.sciName,
+    speciesCode: observations.speciesCode,
+    state: locations.state,
+    subId: observations.subId,
+    videoCount: observations.videoCount,
+  };
+  const selectPending = (
+    since?: Date,
+    page?: { after?: PendingAlertCursor },
+  ) => {
+    const select = page
+      ? db.selectDistinct(pendingAlertFields)
+      : db.select(pendingAlertFields);
+    const after = page?.after;
+    return select
       .from(observations)
       .innerJoin(locations, eq(locations.id, observations.locId))
       .innerJoin(channelEBirdSubscriptions, subscriptionMatch)
       .leftJoin(filteredSpecies, filteredSpeciesMatch)
       .leftJoin(deliveries, deliveryMatch)
-      .where(and(since ? gt(observations.createdAt, since) : undefined, unread))
+      .where(
+        and(
+          since ? gt(observations.createdAt, since) : undefined,
+          after &&
+            sql`(${observations.createdAt}, ${observations.speciesCode}, ${observations.subId}, ${channelEBirdSubscriptions.channelId}) > (${after.createdAtCursor}::timestamp, ${after.speciesCode}, ${after.subId}, ${after.channelId})`,
+          unread,
+        ),
+      )
       .orderBy(
         asc(observations.createdAt),
         asc(observations.speciesCode),
@@ -93,6 +111,17 @@ const make = Effect.gen(function* () {
       )
       .limit(PENDING_ALERT_LIMIT)
       .execute();
+  };
+
+  const pendingEBirdAlerts = (since?: Date) =>
+    selectPending(since).pipe(
+      Effect.map((rows) =>
+        rows.map(({ createdAtCursor, createdAtCeilingMs, ...alert }) => alert),
+      ),
+    );
+
+  const pendingPage = (since: Date, after?: PendingAlertCursor) =>
+    selectPending(since, { after });
 
   const record = Effect.fn("AlertQueue.record")(function* (
     alerts: readonly AlertRef[],
@@ -188,6 +217,7 @@ const make = Effect.gen(function* () {
   return {
     deactivateChannel,
     pendingEBirdAlerts,
+    pendingPage,
     record,
     recordChannelGone,
     sweepExpired,
@@ -196,6 +226,10 @@ const make = Effect.gen(function* () {
 
 export type PendingEBirdAlert = Effect.Success<
   ReturnType<Effect.Success<typeof make>["pendingEBirdAlerts"]>
+>[number];
+
+export type PendingAlertRow = Effect.Success<
+  ReturnType<Effect.Success<typeof make>["pendingPage"]>
 >[number];
 
 export class AlertQueue extends Context.Service<

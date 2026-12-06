@@ -120,42 +120,6 @@ export const unsubscribe = Effect.fn("Subscriptions.unsubscribe")(function* (
   return rows.length > 0;
 });
 
-export const listSubscriptions = Effect.fn("Subscriptions.list")(function* (
-  filter: { channelId?: string; stateCode?: string } = {},
-) {
-  const db = yield* Database;
-  return yield* db
-    .select()
-    .from(subscriptions)
-    .where(
-      and(
-        filter.channelId
-          ? eq(subscriptions.channelId, filter.channelId)
-          : undefined,
-        filter.stateCode
-          ? eq(subscriptions.stateCode, filter.stateCode)
-          : undefined,
-      ),
-    )
-    .orderBy(
-      subscriptions.channelId,
-      subscriptions.stateCode,
-      subscriptions.countyCode,
-    );
-});
-
-export const setSubscriptionActive = Effect.fn("Subscriptions.setActive")(
-  function* (key: SubscriptionKey, active: boolean) {
-    const db = yield* Database;
-    const [row] = yield* db
-      .update(subscriptions)
-      .set({ active })
-      .where(byKey(key))
-      .returning();
-    return row;
-  },
-);
-
 export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
   channelId: string,
   requestedPage: number,

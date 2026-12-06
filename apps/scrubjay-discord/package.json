@@ -17,7 +17,6 @@
     "@opentelemetry/instrumentation-pino": "^0.66.0",
     "@opentelemetry/instrumentation-undici": "^0.30.0",
     "@opentelemetry/sdk-node": "^0.220.0",
-    "@scrubjay/api-contracts": "workspace:*",
     "discord.js": "^14.27.0",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.4",

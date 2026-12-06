@@ -57,7 +57,11 @@ Use a disposable database for Effect bot development. At cutover, back up the da
 3. Start the bot: `pnpm --filter scrubjay-discord dev`
 4. Optional: run the mock API at `localhost:8080` with `pnpm --filter test-api dev`
 
-Jobs ingest eBird data every 15 minutes and dispatch grouped alerts every minute; a daily retention job (04:17) prunes aged observations and delivery records. Bootstrap logic runs on startup to backfill observations without sending Discord messages. A `/health` HTTP endpoint (on `PORT`) reports DB connectivity plus ingest/dispatch freshness. Optional OpenTelemetry export (traces, metrics, structured logs over OTLP) is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
+The Nest jobs ingest eBird data every 15 minutes and dispatch grouped alerts every minute; a daily retention job (04:17) prunes aged observations and delivery records. Bootstrap logic runs on startup to backfill observations without sending Discord messages. A `/health` HTTP endpoint (on `PORT`) reports DB connectivity plus ingest/dispatch freshness. Optional OpenTelemetry export (traces, metrics, structured logs over OTLP) is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
+
+Both bots serve a public health check at `GET /health`. Channel subscriptions and filters are managed through Discord.
+
+The Effect bot also polls eBird every 15 minutes. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
 
 ## Notes
 

@@ -1,14 +1,18 @@
 import { count, gte, sql } from "drizzle-orm";
-import { Clock, Effect, Layer } from "effect";
+import { Clock, Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.ts";
 import { deliveries } from "../db/schema.ts";
-import { ManagementHealth } from "../http/Management.ts";
 import { HealthState } from "./HealthState.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export const ManagementHealthLive = Layer.effect(
-  ManagementHealth,
+export class HealthCheck extends Context.Service<
+  HealthCheck,
+  { readonly check: Effect.Effect<{ body: unknown; status: number }> }
+>()("HealthCheck") {}
+
+export const HealthCheckLive = Layer.effect(
+  HealthCheck,
   Effect.gen(function* () {
     const db = yield* Database;
     const health = yield* HealthState;
@@ -53,14 +57,19 @@ export const ManagementHealthLive = Layer.effect(
             database: { message: database.failure.message, status: "down" },
           };
           return {
+            body: {
+              details: { ...info, ...error },
+              error,
+              info,
+              status: "error",
+            },
             status: 503,
-            body: { status: "error", info, error, details: { ...info, ...error } },
           };
         }
         const healthy = { database: { status: "up" }, ...info };
         return {
+          body: { details: healthy, error: {}, info: healthy, status: "ok" },
           status: 200,
-          body: { status: "ok", info: healthy, error: {}, details: healthy },
         };
       }).pipe(Effect.withTracerEnabled(false)),
     };

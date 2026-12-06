@@ -65,15 +65,10 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Catches "works in dev, broken in the image" bugs (e.g. a workspace
-      # package symlink that dangles in the runner stage) that no other gate
-      # sees. Pass = workspace deps resolve and boot gets past module loading,
-      # dying only on the deliberately absent database.
+      # Boot should reach the deliberately absent database after loading all
+      # runtime dependencies from the deployed image.
       - name: Smoke-test image
         run: |
-          docker run --rm scrubjay-discord:smoke \
-            node -e "require('@scrubjay/api-contracts'); console.log('api-contracts resolves OK')"
-
           output=$(timeout 60 docker run --rm \
             -e DATABASE_URL=postgres://stub:stub@127.0.0.1:5432/stub \
             -e DISCORD_TOKEN=stub \

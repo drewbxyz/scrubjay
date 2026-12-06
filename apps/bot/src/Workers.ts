@@ -17,7 +17,7 @@ const BootstrapLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const ingest = yield* Ingest;
     const queue = yield* AlertQueue;
-    yield* ingest;
+    yield* ingest();
 
     let suppressed = 0;
     for (;;) {
@@ -38,10 +38,7 @@ const make = Effect.gen(function* () {
   const dispatch = yield* DispatchWorker;
   const ingestLock = yield* Semaphore.make(1);
   const ingest = ingestLock.withPermits(1)(
-    ingestRegions.pipe(
-      Effect.andThen(dispatch.wake),
-      withJobTelemetry("ingest"),
-    ),
+    ingestRegions(dispatch.wake).pipe(withJobTelemetry("ingest")),
   );
 
   yield* Effect.forkScoped(

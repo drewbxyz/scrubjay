@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import type { Pool } from "pg";
@@ -28,7 +28,9 @@ import {
   truncateAll,
 } from "@/testing/db-helpers";
 import { DatabaseLive } from "../../bot/src/db/Database.js";
+import { AlertQueueLive } from "../../bot/src/dispatch/AlertQueue.js";
 import { AlertSender } from "../../bot/src/dispatch/AlertSender.js";
+import { HealthStateLive } from "../../bot/src/health/HealthState.js";
 import { Retention, RetentionLive } from "../../bot/src/Retention.js";
 import { Workers, WorkersLive } from "../../bot/src/Workers.js";
 import { createApp } from "../../test-api/src/app.js";
@@ -39,13 +41,21 @@ describe("Effect worker startup", () => {
   let baseUrl: string;
   const api = createApp();
   const requests: URL[] = [];
+  let beforeResponse = (_url: URL): void | Promise<void> => {};
+  let respondEmpty = false;
 
   // One result per response keeps each poll's new observation count fixed
   // while exercising the fixture API's real generation and authentication.
-  const server = createServer((request, response) => {
+  const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", baseUrl);
     requests.push(new URL(url));
     url.searchParams.set("maxResults", "1");
+    await beforeResponse(url);
+    if (respondEmpty) {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end("[]");
+      return;
+    }
     request.url = `${url.pathname}${url.search}`;
     api(request, response);
   });
@@ -61,6 +71,7 @@ describe("Effect worker startup", () => {
     );
   const workerLayer = () =>
     WorkersLive.pipe(
+      Layer.provide([AlertQueueLive, HealthStateLive]),
       Layer.provide([DatabaseLive, Layer.succeed(AlertSender, { send })]),
       Layer.provide(config()),
     );
@@ -88,11 +99,13 @@ describe("Effect worker startup", () => {
   beforeEach(async () => {
     send.mockClear();
     requests.length = 0;
+    beforeResponse = () => {};
+    respondEmpty = false;
     await truncateAll(db);
     await seedSubscription(db, { countyCode: "*" });
   });
 
-  it("suppresses every startup batch and sends one newly ingested alert", async () => {
+  it("suppresses every startup batch and dispatches a region while the next poll is blocked", async () => {
     await seedSubscription(db, { stateCode: "invalid-fixture-region" });
     await seedLocation(db);
     await db.db.execute(sql`
@@ -130,22 +143,114 @@ describe("Effect worker startup", () => {
               ]),
             );
 
-            // Run the scheduled ingest before dispatch's one-minute recovery
-            // timer. The resulting send must come from ingest waking dispatch.
-            yield* TestClock.adjust("30 seconds");
+            const blockedResponse = Promise.withResolvers<void>();
+            const polled: string[] = [];
+            beforeResponse = (url) => {
+              polled.push(url.pathname);
+              if (polled.length === 2) return blockedResponse.promise;
+              // Use the California fixture for the first scheduled request
+              // regardless of PostgreSQL's order for the distinct regions.
+              url.pathname = "/v2/data/obs/US-CA/recent/notable";
+            };
+            yield* Effect.gen(function* () {
+              yield* TestClock.adjust("30 seconds");
+              yield* Effect.promise(() =>
+                vi.waitFor(async () => {
+                  expect(polled).toHaveLength(2);
+                  const rows = await db.db.select().from(deliveries);
+                  expect(rows).toHaveLength(5002);
+                  expect(
+                    rows.filter(({ status }) => status === "sent"),
+                  ).toEqual([
+                    expect.objectContaining({
+                      channelId: "CH1",
+                      kind: "ebird",
+                    }),
+                  ]);
+                  expect(send).toHaveBeenCalledExactlyOnceWith(
+                    "CH1",
+                    expect.anything(),
+                  );
+                }),
+              );
+            }).pipe(
+              Effect.ensuring(Effect.sync(() => blockedResponse.resolve())),
+            );
+          }).pipe(Effect.provide(workerLayer())),
+        ),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+  });
+
+  it.each([
+    "HTTP failure",
+    "persistence failure",
+    "empty response",
+  ] as const)("wakes dispatch only on a successful regional poll with %s", async (outcome) => {
+    const quarterHour = 15 * 60_000;
+    const lastQuarter = Math.floor(Date.now() / quarterHour) * quarterHour;
+    await Effect.runPromise(
+      TestClock.setTime(lastQuarter + 1_000).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            const workers = yield* Workers;
+            yield* Effect.promise(async () => {
+              await seedLocation(db);
+              await seedObservation(db);
+            });
+
+            if (outcome === "HTTP failure") {
+              beforeResponse = (url) => {
+                url.pathname =
+                  "/v2/data/obs/invalid-fixture-region/recent/notable";
+              };
+            }
+            if (outcome === "persistence failure") {
+              yield* Effect.promise(() =>
+                db.db.execute(sql`
+                ALTER TABLE observations
+                ADD CONSTRAINT reject_regional_upsert CHECK (false) NOT VALID
+              `),
+              );
+            }
+
+            if (outcome !== "empty response") {
+              yield* workers.ingest.pipe(
+                Effect.ensuring(
+                  outcome === "persistence failure"
+                    ? Effect.promise(() =>
+                        db.db.execute(sql`
+                      ALTER TABLE observations DROP CONSTRAINT reject_regional_upsert
+                    `),
+                      )
+                    : Effect.void,
+                ),
+              );
+              yield* TestClock.adjust("1 minute");
+              // Give any unintended wake time to reach the sender.
+              yield* Effect.promise(
+                () => new Promise((resolve) => setTimeout(resolve, 200)),
+              );
+              expect(send).not.toHaveBeenCalled();
+            }
+
+            respondEmpty = true;
+            yield* workers.ingest;
             yield* Effect.promise(() =>
               vi.waitFor(async () => {
-                const rows = await db.db.select().from(deliveries);
-                expect(rows).toHaveLength(5002);
-                expect(rows.filter(({ status }) => status === "sent")).toEqual([
-                  expect.objectContaining({ channelId: "CH1", kind: "ebird" }),
+                const sent = await db.db
+                  .select()
+                  .from(deliveries)
+                  .where(eq(deliveries.status, "sent"));
+                expect(sent).toEqual([
+                  expect.objectContaining({ alertId: "verfly:S001" }),
                 ]);
-                expect(send).toHaveBeenCalledExactlyOnceWith(
-                  "CH1",
-                  expect.anything(),
-                );
               }),
             );
+            expect(
+              yield* Effect.promise(() => db.db.select().from(observations)),
+            ).toHaveLength(2);
           }).pipe(Effect.provide(workerLayer())),
         ),
         Effect.provide(TestClock.layer()),
@@ -180,17 +285,10 @@ describe("Effect worker startup", () => {
               expect(pendingWrite.rowCount).toBe(1);
             }),
           );
-          // The recovery loop must not even schedule its first wakeup.
-          const recoveryScheduled = yield* TestClock.testClockWith((clock) =>
-            Effect.sync(() => {
-              const { timestamp, sleeps } = clock.stateUnsafe();
-              return sleeps.some(
-                ([deadline]) => deadline === timestamp + 60_000,
-              );
-            }),
-          );
-          expect(recoveryScheduled).toBe(false);
-          yield* TestClock.adjust("1 minute");
+          // Bootstrap must finish before the next scheduled poll can wake dispatch.
+          const pollsDuringBootstrap = requests.length;
+          yield* TestClock.adjust("15 minutes");
+          expect(requests).toHaveLength(pollsDuringBootstrap);
           expect(send).not.toHaveBeenCalled();
           yield* Effect.promise(() => lock.query("ROLLBACK"));
 

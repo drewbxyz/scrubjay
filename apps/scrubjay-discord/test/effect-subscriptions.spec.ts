@@ -1,4 +1,4 @@
-import { ConfigProvider, Context, Effect, Layer } from "effect";
+import { ConfigProvider, Context, Effect } from "effect";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -26,14 +26,8 @@ import {
 import { handleInteraction } from "../../bot/src/commands/DiscordCommands.js";
 import { Database, DatabaseLive } from "../../bot/src/db/Database.js";
 import { handleFilterReaction } from "../../bot/src/filters/FilterReactions.js";
+import { addChannelFilter } from "../../bot/src/filters/Filters.js";
 import {
-  addChannelFilter,
-  channelFilters,
-  removeChannelFilter,
-} from "../../bot/src/filters/Filters.js";
-import {
-  listSubscriptions,
-  setSubscriptionActive,
   subscribe,
   subscriptionPage,
   unsubscribe,
@@ -148,14 +142,7 @@ describe("Effect subscription operations and Discord interactions", () => {
       { alert_id: "verfly:S001", status: "suppressed" },
     ]);
 
-    const key = { channelId, countyCode: "*", stateCode: "US-CA" };
-    const updated = await runDatabase(setSubscriptionActive(key, false));
-    expect(updated).toMatchObject({
-      ...key,
-      active: false,
-      lastUpdated: expect.any(Date),
-    });
-    expect(await runDatabase(listSubscriptions({ channelId }))).toHaveLength(2);
+    expect((await runDatabase(subscriptionPage(channelId, 0))).total).toBe(2);
     expect(await runDatabase(unsubscribe(channelId, "US-CA"))).toBe(true);
     expect(await runDatabase(unsubscribe(channelId, "US-CA"))).toBe(false);
   });
@@ -171,7 +158,7 @@ describe("Effect subscription operations and Discord interactions", () => {
         Effect.exit(subscribe(channelId, "US-CA")),
       );
       expect(outcome._tag).toBe("Failure");
-      expect(await runDatabase(listSubscriptions({ channelId }))).toEqual([]);
+      expect((await runDatabase(subscriptionPage(channelId, 0))).total).toBe(0);
       expect(
         (await pool.query("select count(*)::int as count from deliveries"))
           .rows,
@@ -241,7 +228,7 @@ describe("Effect subscription operations and Discord interactions", () => {
       })),
     );
     expect(edits).not.toHaveBeenCalled();
-    expect(await runDatabase(listSubscriptions({ channelId }))).toHaveLength(1);
+    expect((await runDatabase(subscriptionPage(channelId, 0))).total).toBe(1);
   });
 
   it("defers ephemeral commands and component updates, and edits validation errors in place", async () => {
@@ -298,24 +285,24 @@ describe("Effect subscription operations and Discord interactions", () => {
         ),
       );
 
+    const filters = async () =>
+      (
+        await pool.query(
+          'select common_name as "commonName" from filtered_species where channel_id = $1',
+          [channelId],
+        )
+      ).rows;
+
     await vote(3);
     expect(getMessage).not.toHaveBeenCalled();
     await seedSubscription(db, { channelId });
     await vote(4);
-    expect(await runDatabase(channelFilters(channelId))).toEqual([]);
+    expect(await filters()).toEqual([]);
     await vote(3);
     await vote(3);
-    expect(await runDatabase(channelFilters(channelId))).toEqual([
-      { channelId, commonName: "Vermilion Flycatcher" },
-    ]);
+    expect(await filters()).toEqual([{ commonName: "Vermilion Flycatcher" }]);
     expect(
       await runDatabase(addChannelFilter(channelId, "Vermilion Flycatcher")),
-    ).toBe(false);
-    expect(
-      await runDatabase(removeChannelFilter(channelId, "Vermilion Flycatcher")),
-    ).toBe(true);
-    expect(
-      await runDatabase(removeChannelFilter(channelId, "Vermilion Flycatcher")),
     ).toBe(false);
   });
 });

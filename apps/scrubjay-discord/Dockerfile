@@ -28,11 +28,9 @@ RUN pnpm install --frozen-lockfile
 COPY --from=builder /usr/src/app/out/full/ .
 COPY turbo.json turbo.json
 RUN turbo run build --filter=scrubjay-discord
-# Self-contained prod tree: drops devDependencies and materializes workspace
-# deps (@scrubjay/*) as real directories instead of symlinks into packages/,
-# so the runner needs no workspace layout. The copied file set is the npm
-# packlist — dist and src/drizzle (migrations, read from cwd at boot) must
-# stay listed in the app's package.json "files".
+# Deploy the production dependencies and the files in the app's packlist.
+# Keep dist and src/drizzle listed in package.json so the runner has the
+# compiled app and the migrations it reads at startup.
 RUN pnpm --filter=scrubjay-discord deploy --prod --legacy /prod/scrubjay-discord
 
 FROM node:26.12.1-alpine AS runner

@@ -1,7 +1,8 @@
 # ScrubJay
 
 A Discord bot that alerts birding channels to notable eBird observations. Two
-pipelines — ingest and dispatch — communicate only through Postgres.
+pipelines, ingest and dispatch, share observations and delivery state through Postgres.
+In the Effect bot, ingest also signals dispatch through an in-process queue after each successful regional poll.
 
 ## Language
 
