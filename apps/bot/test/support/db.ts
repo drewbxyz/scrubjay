@@ -66,7 +66,7 @@ export async function createTestDb({ migrated = true } = {}) {
 
 export async function truncateAll(db: TestDb) {
   await db.execute(
-    sql`TRUNCATE observations, locations, channel_ebird_subscriptions, filtered_species, deliveries, initialized_ebird_regions CASCADE`,
+    sql`TRUNCATE observations, locations, channel_ebird_subscriptions, filtered_species, deliveries, initialized_ebird_regions, ebird_taxonomy CASCADE`,
   );
 }
 

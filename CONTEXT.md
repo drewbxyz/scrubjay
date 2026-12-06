@@ -38,7 +38,7 @@ The record of an alert's delivery outcome (`sent`, `suppressed`, or `failed`). H
 _Avoid_: sent log
 
 **Filter**:
-A channel-level species exclusion, keyed by common name (added by 👎 reaction).
+A channel-level taxon exclusion keyed by the exact eBird species code, including codes for reportable subspecies and subspecies groups. Administrators can manage filters with slash commands, and 👎 votes on an alert can add a filter. A legacy filter with an unresolved common name continues to match that exact name.
 _Avoid_: block, mute
 
 **Recently confirmed**:

@@ -1,5 +1,8 @@
 import { type Discord, DiscordREST } from "dfx";
+import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
+import { Database } from "../db/Database.js";
+import { observations } from "../db/schema.js";
 import { addChannelFilter, isChannelFilterable } from "./Filters.js";
 
 export const handleFilterReaction = (
@@ -31,14 +34,35 @@ export const handleFilterReaction = (
         "Filter vote added, but count is below threshold",
       );
     }
-    const title = message.embeds[0]?.title;
-    if (!title) return;
+    const embed = message.embeds[0];
+    const title = embed?.title;
+    const subId = /^https:\/\/ebird\.org\/checklist\/(\w+)$/.exec(
+      embed?.url ?? "",
+    )?.[1];
+    if (!title || !subId) return;
 
     const boundary = title.lastIndexOf(" - ");
     const commonName = boundary === -1 ? title : title.slice(0, boundary);
     if (!commonName) return;
 
-    const added = yield* addChannelFilter(reaction.channel_id, commonName);
+    const db = yield* Database;
+    const matches = yield* db
+      .select({
+        commonName: observations.comName,
+        speciesCode: observations.speciesCode,
+      })
+      .from(observations)
+      .where(
+        and(
+          eq(observations.subId, subId),
+          eq(observations.comName, commonName),
+        ),
+      )
+      .limit(2);
+    const [species] = matches;
+    if (!species || matches.length !== 1) return;
+
+    const added = yield* addChannelFilter(reaction.channel_id, species);
     if (added) {
       yield* Effect.logInfo("Filter added", {
         channelId: reaction.channel_id,

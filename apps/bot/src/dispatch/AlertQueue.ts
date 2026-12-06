@@ -2,7 +2,7 @@ import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.js";
-import { lockEBirdChannel, lockEBirdRegion } from "../db/EBirdRegionLock.js";
+import { lockActiveEBirdChannelRegions } from "../db/EBirdRegionLock.js";
 import {
   channelEBirdSubscriptions,
   type DeliveryStatus,
@@ -12,6 +12,9 @@ import {
   observations,
 } from "../db/schema.js";
 
+import { filterMatchesObservation } from "../filters/FilterMatch.js";
+
+export const DISPATCH_WINDOW_MS = 15 * 60 * 1000;
 const CONFIRMED_WINDOW_DAYS = 7;
 export const PENDING_ALERT_LIMIT = 5_000;
 const DELIVERY_BATCH_SIZE = 1_000;
@@ -25,10 +28,6 @@ const subscriptionMatch = and(
     eq(channelEBirdSubscriptions.countyCode, locations.countyCode),
     eq(channelEBirdSubscriptions.countyCode, "*"),
   ),
-);
-const filteredSpeciesMatch = and(
-  eq(filteredSpecies.channelId, channelEBirdSubscriptions.channelId),
-  eq(filteredSpecies.commonName, observations.comName),
 );
 const deliveryMatch = and(
   eq(deliveries.kind, "ebird"),
@@ -93,7 +92,10 @@ const make = Effect.gen(function* () {
       .from(observations)
       .innerJoin(locations, eq(locations.id, observations.locId))
       .innerJoin(channelEBirdSubscriptions, subscriptionMatch)
-      .leftJoin(filteredSpecies, filteredSpeciesMatch)
+      .leftJoin(
+        filteredSpecies,
+        filterMatchesObservation(channelEBirdSubscriptions.channelId),
+      )
       .leftJoin(deliveries, deliveryMatch)
       .where(
         and(
@@ -147,22 +149,11 @@ const make = Effect.gen(function* () {
   const deactivateChannelSubscriptions = Effect.fn(
     "AlertQueue.deactivateChannel",
   )(function* (channelId: string) {
-    yield* db.execute(lockEBirdChannel(channelId));
+    yield* lockActiveEBirdChannelRegions(db, channelId);
     const activeChannel = and(
       eq(channelEBirdSubscriptions.channelId, channelId),
       eq(channelEBirdSubscriptions.active, true),
     );
-    const { stateCode } = channelEBirdSubscriptions;
-    const regions = yield* db
-      .select({ stateCode })
-      .from(channelEBirdSubscriptions)
-      .where(activeChannel)
-      .groupBy(stateCode)
-      // Order by the advisory lock key so every channel locks regions in the same order.
-      .orderBy(sql`hashtext(${stateCode})`);
-    for (const region of regions) {
-      yield* db.execute(lockEBirdRegion(region.stateCode));
-    }
     const rows = yield* db
       .update(channelEBirdSubscriptions)
       .set({ active: false })

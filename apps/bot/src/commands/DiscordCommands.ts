@@ -2,6 +2,19 @@ import { Discord, DiscordREST, Perms } from "dfx";
 import { Cause, Clock, Effect, Option } from "effect";
 import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
 import {
+  addChannelFilter,
+  channelFilters,
+  findFilterSpecies,
+  recentChannelSpecies,
+  removeChannelFilter,
+} from "../filters/Filters.js";
+import {
+  filterListView,
+  speciesLabel,
+  suggestSpecies,
+} from "../filters/FilterView.js";
+import { Taxonomy } from "../filters/Taxonomy.js";
+import {
   subscriptionRegionLabel,
   suggestRemovalRegions,
   suggestSubscriptionRegions,
@@ -24,6 +37,8 @@ const COMPONENT = Discord.MessageComponentTypes;
 const ADMINISTRATOR = Discord.Permissions.Administrator;
 const PERMISSION_DENIED =
   "You need the Administrator permission to manage subscriptions.";
+const FILTER_PERMISSION_DENIED =
+  "You need the Administrator permission to manage filters.";
 const GENERIC_ERROR = "Something went wrong running that command.";
 const MENTIONS = { parse: [] };
 
@@ -31,6 +46,15 @@ const regionOption = {
   autocomplete: true,
   description: "County or state name, or an eBird region code",
   name: "region",
+  required: true,
+  type: OPTION.STRING,
+};
+
+const speciesOption = {
+  autocomplete: true,
+  description:
+    "Search the eBird taxonomy by name or code, including subspecies",
+  name: "species",
   required: true,
   type: OPTION.STRING,
 };
@@ -63,6 +87,33 @@ export const commands = [
       },
       {
         description: "List active ScrubJay subscriptions for the channel",
+        name: "list",
+        type: OPTION.SUB_COMMAND,
+      },
+    ],
+    type: Discord.ApplicationCommandType.CHAT,
+  },
+  {
+    contexts: [Discord.InteractionContextType.GUILD],
+    default_member_permissions: ADMINISTRATOR.toString() as unknown as number,
+    description: "Manage species filters for this channel",
+    name: "filter",
+    options: [
+      {
+        description:
+          "Filter future alerts for a species or subspecies in this channel",
+        name: "add",
+        options: [speciesOption],
+        type: OPTION.SUB_COMMAND,
+      },
+      {
+        description: "Resume alerts for a filtered species",
+        name: "remove",
+        options: [speciesOption],
+        type: OPTION.SUB_COMMAND,
+      },
+      {
+        description: "List this channel’s species filters",
         name: "list",
         type: OPTION.SUB_COMMAND,
       },
@@ -155,7 +206,77 @@ const run = <E, R>(
   });
 
 const PAGE_COMPONENT = /^subscription\/list\/(nav|remove)\/(-?\d+)$/;
+const FILTER_PAGE = /^filter\/list\/nav\/(-?\d+)$/;
 const DISCORD_EPOCH = 1_420_070_400_000;
+
+const handleFilterCommand = (
+  interaction: Discord.APIApplicationCommandInteraction,
+) => {
+  if (interaction.data.type !== Discord.ApplicationCommandType.CHAT)
+    return Effect.void;
+  const subcommand = interaction.data.options?.find(
+    (option) => option.type === OPTION.SUB_COMMAND,
+  );
+  if (!subcommand || !["list", "add", "remove"].includes(subcommand.name))
+    return Effect.void;
+
+  return run(interaction, `filter ${subcommand.name}`, ({ ack, edit }) =>
+    Effect.gen(function* () {
+      const channelId = interaction.channel?.id;
+      if (!hasAdministrator(interaction) || !channelId) {
+        return yield* ack(reply(FILTER_PERMISSION_DENIED, true));
+      }
+
+      yield* ack(defer);
+      if (subcommand.name === "list") {
+        return yield* edit(filterListView(yield* channelFilters(channelId), 0));
+      }
+
+      const input = subcommand.options?.find(
+        (option) => option.name === "species" && option.type === OPTION.STRING,
+      );
+      const value = input?.type === OPTION.STRING ? input.value.trim() : "";
+      if (subcommand.name === "add") {
+        const species = yield* findFilterSpecies(value);
+        if (!species) {
+          return yield* edit({
+            content:
+              "Choose a bird from the suggestions or enter its eBird taxon code.",
+          });
+        }
+        const added = yield* addChannelFilter(channelId, species);
+        return yield* edit({
+          content: added
+            ? `Now filtering alerts for ${speciesLabel(species)} in this channel.`
+            : `This channel already filters alerts for ${speciesLabel(species)}.`,
+        });
+      }
+
+      const filters = yield* channelFilters(channelId);
+      const selected = filters.find(({ id }) => value === `filter:${id}`);
+      const query = value.toLowerCase();
+      const codeMatch = filters.find(
+        ({ speciesCode }) => speciesCode === query,
+      );
+      const nameMatches = filters.filter(
+        ({ commonName }) => commonName.toLowerCase() === query,
+      );
+      const filter =
+        selected ??
+        codeMatch ??
+        (nameMatches.length === 1 ? nameMatches[0] : undefined);
+      if (!filter || !(yield* removeChannelFilter(channelId, filter))) {
+        return yield* edit({
+          content:
+            "Choose one of this channel’s existing filters from the suggestions.",
+        });
+      }
+      return yield* edit({
+        content: `Resumed alerts for ${speciesLabel(filter)} in this channel.`,
+      });
+    }),
+  );
+};
 
 const handleSlashCommand = (
   interaction: Discord.APIApplicationCommandInteraction,
@@ -179,6 +300,8 @@ const handleSlashCommand = (
       }),
     );
   }
+
+  if (data.name === "filter") return handleFilterCommand(interaction);
 
   if (data.name !== "subscription") return Effect.void;
   const subcommand = data.options?.find(
@@ -234,6 +357,23 @@ const handleComponent = (
   interaction: Discord.APIMessageComponentInteraction,
 ) => {
   const { data } = interaction;
+  const filterPage = FILTER_PAGE.exec(data.custom_id);
+  if (filterPage && data.component_type === COMPONENT.BUTTON) {
+    return run(interaction, "onFilterListNav", ({ ack, edit }) =>
+      Effect.gen(function* () {
+        if (!hasAdministrator(interaction)) {
+          return yield* ack(reply(FILTER_PERMISSION_DENIED, true));
+        }
+        yield* ack({ type: CALLBACK.DEFERRED_UPDATE_MESSAGE });
+        const page = Number(filterPage[1]);
+        const filters = yield* channelFilters(interaction.channel.id);
+        return yield* edit(
+          filterListView(filters, Number.isSafeInteger(page) ? page : 0),
+        );
+      }),
+    );
+  }
+
   const match = PAGE_COMPONENT.exec(data.custom_id);
   const operation = match?.[1];
   if (
@@ -271,7 +411,8 @@ const handleAutocomplete = (
   interaction: Discord.APIApplicationCommandAutocompleteInteraction,
 ) => {
   const { data } = interaction;
-  if (data.name !== "subscription") return Effect.void;
+  const isFilter = data.name === "filter";
+  if (!isFilter && data.name !== "subscription") return Effect.void;
   const subcommand = data.options.find(
     (option) =>
       (option.name === "add" || option.name === "remove") &&
@@ -279,7 +420,9 @@ const handleAutocomplete = (
   );
   if (subcommand?.type !== OPTION.SUB_COMMAND) return Effect.void;
   const region = subcommand.options?.find(
-    (option) => option.name === "region" && option.type === OPTION.STRING,
+    (option) =>
+      option.name === (isFilter ? "species" : "region") &&
+      option.type === OPTION.STRING,
   );
   if (region?.type !== OPTION.STRING || !region.focused) return Effect.void;
 
@@ -287,7 +430,38 @@ const handleAutocomplete = (
     const rest = yield* DiscordREST;
     let choices: { name: string; value: string }[] = [];
     if (hasAdministrator(interaction)) {
-      if (subcommand.name === "add") {
+      const channelId = interaction.channel?.id;
+      if (isFilter) {
+        if (channelId && subcommand.name === "remove") {
+          const filters = yield* channelFilters(channelId);
+          choices = suggestSpecies(
+            region.value,
+            filters,
+            ({ id }) => `filter:${id}`,
+          );
+        } else if (channelId) {
+          const taxonomy = yield* Taxonomy;
+          const catalog = taxonomy.entries();
+          if (region.value.trim()) {
+            choices = suggestSpecies(
+              region.value,
+              [...catalog.values()],
+              ({ speciesCode }) => speciesCode,
+            );
+          }
+          if (choices.length === 0) {
+            const recent = yield* recentChannelSpecies(channelId);
+            recent.sort(
+              (a, b) => b.observedAt.getTime() - a.observedAt.getTime(),
+            );
+            choices = suggestSpecies(
+              region.value,
+              recent.map((entry) => catalog.get(entry.speciesCode) ?? entry),
+              ({ speciesCode }) => speciesCode,
+            );
+          }
+        }
+      } else if (subcommand.name === "add") {
         const allowsState = yield* isAllowedEBirdState;
         choices = suggestSubscriptionRegions(region.value, allowsState);
       } else if (interaction.channel?.id) {

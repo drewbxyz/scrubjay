@@ -69,6 +69,7 @@ export const observations = pgTable(
     index("obs_location_date_idx").on(t.locId, t.obsDt),
     index("obs_review_valid_date_idx").on(t.obsReviewed, t.obsValid, t.obsDt),
     index("obs_species_location_date_idx").on(t.speciesCode, t.locId, t.obsDt),
+    index("obs_checklist_common_name_idx").on(t.subId, t.comName),
   ],
 );
 
@@ -99,12 +100,24 @@ export const filteredSpecies = pgTable(
   {
     channelId: text("channel_id").notNull(),
     commonName: text("common_name").notNull(),
+    id: serial("id").primaryKey(),
+    speciesCode: text("species_code"),
   },
   (t) => [
-    primaryKey({ columns: [t.commonName, t.channelId] }),
-    index("common_name_channel_id_idx").on(t.commonName, t.channelId),
+    uniqueIndex("filtered_species_code_idx").on(t.channelId, t.speciesCode),
+    uniqueIndex("filtered_species_legacy_name_idx")
+      .on(t.channelId, t.commonName)
+      .where(sql`${t.speciesCode} is null`),
   ],
 );
+
+export const ebirdTaxonomy = pgTable("ebird_taxonomy", {
+  category: text("category").notNull(),
+  commonName: text("common_name").notNull(),
+  refreshedAt: timestamp("refreshed_at").notNull(),
+  scientificName: text("scientific_name").notNull(),
+  speciesCode: text("species_code").primaryKey(),
+});
 
 export const countyTimezones = pgTable(
   "county_timezones",

@@ -12,6 +12,8 @@ import {
 } from "../db/schema.js";
 import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
 
+import { filterMatchesObservation } from "../filters/FilterMatch.js";
+
 const REGION_PATTERN = /^[A-Z]{2}(-[A-Z0-9]+){1,2}$/;
 const BACKFILL_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
 export const PAGE_SIZE = 10;
@@ -129,13 +131,7 @@ export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
             })
             .from(observations)
             .innerJoin(locations, eq(locations.id, observations.locId))
-            .leftJoin(
-              filteredSpecies,
-              and(
-                eq(filteredSpecies.channelId, channelId),
-                eq(filteredSpecies.commonName, observations.comName),
-              ),
-            )
+            .leftJoin(filteredSpecies, filterMatchesObservation(channelId))
             .where(
               and(
                 eq(locations.stateCode, region.stateCode),

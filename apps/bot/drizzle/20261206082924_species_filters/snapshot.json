@@ -1,0 +1,442 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "bcad6ad3-682f-439a-b07f-4498adb6af4e",
+  "prevIds": [
+    "9ac4fe73-0131-471b-bbf8-24eaf5833b70"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "ebird_taxonomy"
+      ],
+      "writes": [
+        "s|tbl|public.ebird_taxonomy",
+        "n|tbl|public.ebird_taxonomy",
+        "e|tbl|public.ebird_taxonomy",
+        "n|rel|public.ebird_taxonomy",
+        "n|type|public.ebird_taxonomy",
+        "n|rel|public.ebird_taxonomy_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "filtered_species",
+        "common_name_channel_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.common_name_channel_id_idx",
+        "n|idx|public.common_name_channel_id_idx",
+        "e|idx|public.common_name_channel_id_idx",
+        "n|rel|public.common_name_channel_id_idx"
+      ],
+      "reads": [
+        "e|tbl|public.filtered_species",
+        "n|sch|public",
+        "e|col|public.filtered_species.common_name",
+        "e|col|public.filtered_species.channel_id"
+      ],
+      "sharedWrites": []
+    },
+    {
+      "statementType": "drop_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "filtered_species"
+      ],
+      "writes": [
+        "s|pk|public.filtered_species",
+        "n|pk|public.filtered_species",
+        "e|pk|public.filtered_species",
+        "n|con|public.filtered_species.filtered_species_common_name_channel_id_pk",
+        "n|rel|public.filtered_species_common_name_channel_id_pk"
+      ],
+      "reads": [
+        "n|tbl|public.filtered_species",
+        "n|sch|public",
+        "e|col|public.filtered_species.common_name",
+        "e|col|public.filtered_species.channel_id"
+      ],
+      "sharedWrites": [
+        "e|uniqueness|public.filtered_species.channel_id.common_name"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "filtered_species",
+        "id"
+      ],
+      "writes": [
+        "s|col|public.filtered_species.id",
+        "n|col|public.filtered_species.id",
+        "e|col|public.filtered_species.id"
+      ],
+      "reads": [
+        "n|tbl|public.filtered_species",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "filtered_species",
+        "species_code"
+      ],
+      "writes": [
+        "s|col|public.filtered_species.species_code",
+        "n|col|public.filtered_species.species_code",
+        "e|col|public.filtered_species.species_code"
+      ],
+      "reads": [
+        "n|tbl|public.filtered_species",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "filtered_species"
+      ],
+      "writes": [
+        "s|pk|public.filtered_species",
+        "n|pk|public.filtered_species",
+        "e|pk|public.filtered_species",
+        "n|con|public.filtered_species.filtered_species_pkey",
+        "n|rel|public.filtered_species_pkey"
+      ],
+      "reads": [
+        "n|tbl|public.filtered_species",
+        "n|sch|public",
+        "n|col|public.filtered_species.id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "filtered_species",
+        "filtered_species_code_idx"
+      ],
+      "writes": [
+        "s|idx|public.filtered_species_code_idx",
+        "n|idx|public.filtered_species_code_idx",
+        "e|idx|public.filtered_species_code_idx",
+        "n|rel|public.filtered_species_code_idx"
+      ],
+      "reads": [
+        "n|tbl|public.filtered_species",
+        "n|sch|public",
+        "n|col|public.filtered_species.channel_id",
+        "n|col|public.filtered_species.species_code"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "filtered_species",
+        "filtered_species_legacy_name_idx"
+      ],
+      "writes": [
+        "s|idx|public.filtered_species_legacy_name_idx",
+        "n|idx|public.filtered_species_legacy_name_idx",
+        "e|idx|public.filtered_species_legacy_name_idx",
+        "n|rel|public.filtered_species_legacy_name_idx"
+      ],
+      "reads": [
+        "n|tbl|public.filtered_species",
+        "n|sch|public",
+        "n|col|public.filtered_species.channel_id",
+        "n|col|public.filtered_species.common_name"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "observations",
+        "obs_checklist_common_name_idx"
+      ],
+      "writes": [
+        "s|idx|public.obs_checklist_common_name_idx",
+        "n|idx|public.obs_checklist_common_name_idx",
+        "e|idx|public.obs_checklist_common_name_idx",
+        "n|rel|public.obs_checklist_common_name_idx"
+      ],
+      "reads": [
+        "n|tbl|public.observations",
+        "n|sch|public",
+        "n|col|public.observations.sub_id",
+        "n|col|public.observations.common_name"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "ebird_taxonomy",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ebird_taxonomy",
+        "name": "category",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ebird_taxonomy",
+        "name": "common_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ebird_taxonomy",
+        "name": "refreshed_at",
+        "type": "timestamp",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ebird_taxonomy",
+        "name": "scientific_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ebird_taxonomy",
+        "name": "species_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "filtered_species",
+        "name": "id",
+        "type": "serial",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "filtered_species",
+        "name": "species_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "filtered_species",
+        "name": "filtered_species_code_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "channel_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "species_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "filtered_species",
+        "name": "filtered_species_legacy_name_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "channel_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "common_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"species_code\" is null",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "observations",
+        "name": "obs_checklist_common_name_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "sub_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "common_name",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "ebird_taxonomy",
+        "name": "ebird_taxonomy_pkey",
+        "columns": [
+          "species_code"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "filtered_species",
+        "name": "filtered_species_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "indexes\u0000[\"public\",\"common_name_channel_id_idx\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"filtered_species\",\"filtered_species_common_name_channel_id_pk\"]"
+    }
+  ]
+}

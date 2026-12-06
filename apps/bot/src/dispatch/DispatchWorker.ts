@@ -16,6 +16,7 @@ import { alertOutcomes, queueDepth } from "./AlertMetrics.js";
 import {
   AlertQueue,
   type AlertRef,
+  DISPATCH_WINDOW_MS,
   PENDING_ALERT_LIMIT,
   type PendingAlertRow,
 } from "./AlertQueue.js";
@@ -23,7 +24,6 @@ import { AlertSender } from "./AlertSender.js";
 import { classifySendError } from "./DiscordSendError.js";
 import { type DispatchPlan, planEBirdAlerts } from "./EBirdAlertFormatter.js";
 
-const DISPATCH_WINDOW_MS = 15 * 60 * 1000;
 const SEND_CONCURRENCY = 4;
 const RETRY_DELAY_MS = 60_000;
 
