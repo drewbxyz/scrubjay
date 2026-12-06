@@ -49,7 +49,7 @@ requests are not traced.
 
 | Metric | Type | What it tells you |
 |---|---|---|
-| `scrubjay.command.duration` (ms) | histogram | interaction latency, by `command` + `status` |
+| `scrubjay.command.duration` (ms) | histogram | interaction latency across all outcomes, by `command` |
 | `scrubjay.command.errors` | counter | handler failures, by `command` |
 | `scrubjay.job.duration` (ms) | histogram | job run duration by `job_name` |
 | `scrubjay.job.runs` | counter | job runs by `job_name` and `status` |
