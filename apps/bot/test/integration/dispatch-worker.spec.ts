@@ -208,8 +208,8 @@ describe("Effect dispatch worker", () => {
           const sent = attempts.find(({ channelId }) => channelId === "send");
           const embed = sent?.message.embeds?.[0];
           expect(embed?.title).toBe("Vermilion Flycatcher - Santa Clara");
-          expect(embed?.fields?.[0].value).toContain("👥 2 new report(s)");
-          expect(embed?.fields?.[0].value).toContain("📷 2 photo(s)");
+          expect(embed?.fields?.[0]?.value).toContain("👥 2 new report(s)");
+          expect(embed?.fields?.[0]?.value).toContain("📷 2 photo(s)");
           const firstPass = yield* Effect.promise(outcomes);
           expect(
             firstPass.map(({ channelId, status, detail }) => [

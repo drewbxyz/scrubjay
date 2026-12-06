@@ -4,10 +4,12 @@
   },
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
+    "@types/node": "^26.6.5",
     "typescript": "^5.9.3"
   },
   "exports": {
-    ".": "./dist/Observation.js"
+    ".": "./dist/Observation.js",
+    "./EBirdClient": "./dist/EBirdClient.js"
   },
   "files": [
     "dist"

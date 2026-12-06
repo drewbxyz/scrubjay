@@ -1,9 +1,3 @@
 {
-  "compilerOptions": {
-    "outDir": "dist",
-    "rewriteRelativeImportExtensions": true,
-    "rootDir": "src"
-  },
-  "extends": "@scrubjay/typescript-config/base.json",
-  "include": ["src/**/*"]
+  "extends": "@scrubjay/typescript-config/base.json"
 }

@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { NodeHttpServer } from "@effect/platform-node";
+import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Fiber, Layer } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
@@ -79,7 +80,7 @@ describe("Effect worker startup", () => {
     );
   const workerLayer = (ebirdBaseUrl = baseUrl) =>
     WorkersLive.pipe(
-      Layer.provide([AlertQueueLive, HealthStateLive]),
+      Layer.provide([AlertQueueLive, HealthStateLive, EBirdClient.layer]),
       Layer.provide([DatabaseLive, Layer.succeed(AlertSender, { send })]),
       Layer.provide(config(ebirdBaseUrl)),
     );

@@ -1,15 +1,23 @@
-import { EBirdObservation } from "@scrubjay/ebird";
-import { Config, Effect, Redacted, Schema } from "effect";
+import {
+  Config,
+  Context,
+  Effect,
+  Layer,
+  Redacted,
+  Result,
+  Schema,
+} from "effect";
+import { EBirdObservation } from "./Observation.js";
 
-const decodeObservation = Schema.decodeUnknownEffect(EBirdObservation);
+const decodeObservation = Schema.decodeUnknownResult(EBirdObservation);
 
-export const makeFetcher = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const baseUrl = yield* Config.String("EBIRD_BASE_URL").pipe(
     Config.withDefault("https://api.ebird.org/"),
   );
   const token = yield* Config.Redacted("EBIRD_TOKEN");
 
-  return (region: string) =>
+  const recentNotable = (region: string) =>
     Effect.gen(function* () {
       const data = yield* Effect.tryPromise(async (signal) => {
         const url = new URL(
@@ -38,19 +46,20 @@ export const makeFetcher = Effect.gen(function* () {
         }),
       );
 
-      const observations: EBirdObservation[] = [];
-      for (const [index, row] of data.entries()) {
-        const result = yield* Effect.result(decodeObservation(row));
-        if (result._tag === "Success") {
-          observations.push(result.success);
-        } else {
-          yield* Effect.logWarning("Skipping malformed eBird observation", {
-            error: result.failure.message,
-            index,
-            region,
-          });
-        }
-      }
-      return observations;
+      return data.map((input) =>
+        Result.mapError(decodeObservation(input), (error) => ({
+          error,
+          input,
+        })),
+      );
     });
+
+  return { recentNotable };
 });
+
+export class EBirdClient extends Context.Service<
+  EBirdClient,
+  Effect.Success<typeof make>
+>()("@scrubjay/ebird/EBirdClient") {
+  static readonly layer = Layer.effect(this, make);
+}

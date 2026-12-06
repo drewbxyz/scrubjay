@@ -1,5 +1,6 @@
+import { EBirdObservation } from "@scrubjay/ebird";
 import { type Discord, DiscordREST } from "dfx";
-import { ConfigProvider, Context, Effect } from "effect";
+import { ConfigProvider, Context, Effect, Schema } from "effect";
 import type { Pool } from "pg";
 import {
   afterAll,
@@ -60,7 +61,12 @@ describe("Effect subscription operations and Discord interactions", () => {
   const savePoll = (subId: string) =>
     runDatabase(
       ObservationStore.use((store) =>
-        store.save("US-CA", transformObservations([observation(subId)])),
+        store.save(
+          "US-CA",
+          transformObservations([
+            Schema.decodeUnknownSync(EBirdObservation)(observation(subId)),
+          ]),
+        ),
       ).pipe(Effect.provide(ObservationStoreLive)),
     );
 

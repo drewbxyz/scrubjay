@@ -33,14 +33,16 @@ docker compose up -d postgres
 cp apps/bot/.env.example apps/bot/.env
 ```
 
-Set a development bot token in `apps/bot/.env`. Set `DEVELOPMENT_GUILD_ID` to register slash commands in your test server. Without it, commands are registered globally for that Discord application. The example points to the local mock eBird server. Start it in a second terminal with `pnpm --filter test-api dev`.
+Set a development bot token in `apps/bot/.env`. Set `DEVELOPMENT_GUILD_ID` to register slash commands in your test server. Without it, commands are registered globally for that Discord application.
 
 ```sh
 pnpm --filter bot db:migrate
-pnpm start --filter bot
+pnpm dev
 ```
 
-`pnpm start` also starts the Effect bot. Turbo builds the bot and its dependencies first. The bot and migration command both read `apps/bot/.env`. Exported settings override the file. The health endpoint is `GET /health` on port 3000 by default.
+`pnpm dev` starts both apps, waits for the local eBird test API on port 8080, and reloads on code changes. It uses the mock eBird credentials and the Discord token and database from the bot environment.
+
+`pnpm start` runs the bot on its own with your configured eBird endpoint. Turbo builds the bot and its dependencies first. The bot and migration command both read `apps/bot/.env`. Exported settings override the file. The health endpoint is `GET /health` on port 3000 by default.
 
 The bot ingests and suppresses historical alerts before starting dispatch. To use live eBird data, remove `EBIRD_BASE_URL` and set `EBIRD_TOKEN` to your eBird token.
 

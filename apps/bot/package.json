@@ -14,11 +14,15 @@
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
     "@testcontainers/postgresql": "^12.2.1",
+    "@types/node": "^26.6.5",
+    "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.2",
     "@vitest/coverage-v8": "^4.1.12",
     "drizzle-kit": "1.0.0-rc.6",
     "pg": "^8.23.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
+    "wait-on": "^9.5.1",
     "ws": "^8.23.1"
   },
   "files": [
@@ -31,10 +35,11 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "check-types": "tsc -p tsconfig.json --noEmit",
+    "check-types": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
     "db:check": "drizzle-kit check",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "dev": "wait-on --timeout 30000 http-get://127.0.0.1:8080/health && EBIRD_BASE_URL=http://127.0.0.1:8080 EBIRD_TOKEN=test-api-key pnpm start",
     "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js",
     "test": "vitest run --project unit",
     "test:cov": "vitest run --coverage --project unit --project integration",

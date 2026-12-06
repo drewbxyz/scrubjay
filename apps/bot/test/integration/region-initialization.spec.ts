@@ -1,3 +1,4 @@
+import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer, ManagedRuntime } from "effect";
 import type { Pool } from "pg";
@@ -39,7 +40,7 @@ function makeRuntime() {
   return ManagedRuntime.make(
     Layer.mergeAll(IngestLive, AlertQueueLive).pipe(
       Layer.provideMerge(DatabaseLive),
-      Layer.provide(HealthStateLive),
+      Layer.provide([HealthStateLive, EBirdClient.layer]),
       Layer.provide(
         ConfigProvider.layer(
           ConfigProvider.fromUnknown({
@@ -137,7 +138,13 @@ it("suppresses the first successful snapshot of a newly subscribed state before 
 
   const restarted = makeRuntime();
   try {
-    fetchEBird.mockResolvedValueOnce(snapshot("history", "fresh"));
+    fetchEBird.mockResolvedValueOnce(
+      Response.json([
+        observation("history"),
+        { subId: "malformed" },
+        observation("fresh"),
+      ]),
+    );
     await restarted.runPromise(poll);
     const pending = await restarted.runPromise(
       AlertQueue.use((queue) => queue.pendingEBirdAlerts()),

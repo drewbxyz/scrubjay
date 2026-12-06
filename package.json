@@ -10,7 +10,7 @@
   "scripts": {
     "build": "turbo run build",
     "check-types": "turbo run check-types",
-    "dev": "turbo run dev",
+    "dev": "turbo watch dev",
     "format-and-lint": "biome check .",
     "format-and-lint:fix": "biome check . --write",
     "start": "turbo run bot#start",

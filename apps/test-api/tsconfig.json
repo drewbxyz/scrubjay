@@ -1,12 +1,7 @@
 {
   "compilerOptions": {
-    "allowImportingTsExtensions": true,
     "noEmit": true,
-    "paths": {
-      "@/*": ["./src/*"]
-    }
+    "types": ["node"]
   },
-  "exclude": ["node_modules", "dist"],
-  "extends": "@scrubjay/typescript-config/base.json",
-  "include": ["src"]
+  "extends": "@scrubjay/typescript-config/base.json"
 }

@@ -1,3 +1,4 @@
+import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { Layer } from "effect";
 import { DiscordFeaturesLive } from "./commands/DiscordFeatures.ts";
 import { AlertQueueLive } from "./dispatch/AlertQueue.ts";
@@ -11,6 +12,8 @@ export const BotLive = Layer.merge(
   DiscordFeaturesLive,
   HealthHttpLive.pipe(Layer.provide(HealthCheckLive)),
 ).pipe(
-  Layer.provide(WorkersLive.pipe(Layer.provide(AlertSenderLive))),
+  Layer.provide(
+    WorkersLive.pipe(Layer.provide([AlertSenderLive, EBirdClient.layer])),
+  ),
   Layer.provide([AlertQueueLive, HealthStateLive]),
 );

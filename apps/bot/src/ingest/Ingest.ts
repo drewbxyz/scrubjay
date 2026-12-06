@@ -1,11 +1,11 @@
 import type { EBirdObservation } from "@scrubjay/ebird";
+import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { eq } from "drizzle-orm";
 import { Context, Effect, Layer, Metric } from "effect";
 import { Database } from "../db/Database.ts";
 import { channelEBirdSubscriptions } from "../db/schema.ts";
 import { alertOutcomes } from "../dispatch/AlertMetrics.ts";
 import { HealthState } from "../health/HealthState.ts";
-import { makeFetcher } from "./EBird.ts";
 import { transformObservations } from "./Observation.ts";
 import { ObservationStore, ObservationStoreLive } from "./ObservationStore.ts";
 
@@ -21,8 +21,24 @@ const suppressedAlerts = Metric.withAttributes(alertOutcomes, {
 const make = Effect.gen(function* () {
   const db = yield* Database;
   const health = yield* HealthState;
-  const fetchRegion = yield* makeFetcher;
+  const client = yield* EBirdClient;
   const store = yield* ObservationStore;
+
+  const fetchRegion = (region: string) =>
+    Effect.gen(function* () {
+      const rows = yield* client.recentNotable(region);
+      const observations: EBirdObservation[] = [];
+      for (const [index, row] of rows.entries()) {
+        if (row._tag === "Success") observations.push(row.success);
+        else
+          yield* Effect.logWarning("Skipping malformed eBird observation", {
+            error: row.failure.error.message,
+            index,
+            region,
+          });
+      }
+      return observations;
+    });
 
   const ingestRegion = (region: string, observations: EBirdObservation[]) =>
     Effect.gen(function* () {
