@@ -11,6 +11,7 @@ import {
 import { alertOutcomes } from "./dispatch/AlertMetrics.ts";
 import { AlertQueue } from "./dispatch/AlertQueue.ts";
 import {
+  DispatchPassLive,
   DispatchWorker,
   DispatchWorkerLive,
 } from "./dispatch/DispatchWorker.ts";
@@ -86,6 +87,8 @@ export class Workers extends Context.Service<
 
 export const WorkersLive = Layer.effect(Workers, make).pipe(
   // A suppression failure aborts acquisition before dispatch is forked.
-  Layer.provide(DispatchWorkerLive.pipe(Layer.provide(BootstrapLive))),
+  Layer.provide(
+    DispatchWorkerLive.pipe(Layer.provide([BootstrapLive, DispatchPassLive])),
+  ),
   Layer.provide([IngestLive, RetentionLive]),
 );

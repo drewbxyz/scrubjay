@@ -5,7 +5,7 @@ const duration = Metric.histogram("scrubjay.job.duration", {
   boundaries: [5, 10, 25, 50, 75, 100, 250, 500, 750, 1000, 2500, 5000, 10000],
   description: "Job run duration",
 });
-export const jobRuns = Metric.counter("scrubjay.job.runs", {
+const jobRuns = Metric.counter("scrubjay.job.runs", {
   description: "Job runs by outcome",
 });
 

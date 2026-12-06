@@ -1,16 +1,16 @@
 import { asc, sql } from "drizzle-orm";
-import { ConfigProvider, Deferred, Effect, Layer, Metric, Queue } from "effect";
+import {
+  ConfigProvider,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Metric,
+  Queue,
+} from "effect";
 import { TestClock } from "effect/testing";
 import type { Pool } from "pg";
-import {
-  afterAll,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseLive } from "../../src/db/Database.js";
 import { channelEBirdSubscriptions, deliveries } from "../../src/db/schema.ts";
 import { alertOutcomes } from "../../src/dispatch/AlertMetrics.js";
@@ -20,11 +20,12 @@ import {
   AlertSender,
 } from "../../src/dispatch/AlertSender.js";
 import {
+  DispatchPass,
+  DispatchPassLive,
   DispatchWorker,
   DispatchWorkerLive,
 } from "../../src/dispatch/DispatchWorker.js";
 import { HealthStateLive } from "../../src/health/HealthState.js";
-import { jobRuns } from "../../src/JobTelemetry.ts";
 import type { TestDb } from "../support/db.ts";
 import {
   createTestDb,
@@ -75,80 +76,36 @@ describe("Effect dispatch worker", () => {
       .from(deliveries)
       .orderBy(asc(deliveries.channelId), asc(deliveries.alertId));
 
-  const withWorker = (
+  const withPass = <E>(
     send: (attempt: Attempt) => Effect.Effect<void, unknown>,
-    exercise: (worker: {
-      attempts: Attempt[];
-      wake: Effect.Effect<void>;
-      completedPass: Effect.Effect<void>;
-      failedRead: Effect.Effect<void>;
-      readCount: () => number;
-    }) => Effect.Effect<void>,
-  ) =>
-    Effect.runPromise(
+    exercise: (
+      pass: typeof DispatchPass.Service & { attempts: Attempt[] },
+    ) => Effect.Effect<void, E>,
+  ) => {
+    const attempts: Attempt[] = [];
+    const sender = Layer.succeed(AlertSender, {
+      send: (channelId, message) =>
+        Effect.suspend(() => {
+          const attempt = { channelId, message };
+          attempts.push(attempt);
+          return send(attempt);
+        }),
+    });
+    return Effect.runPromise(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
-        let completed = 0;
-        const context = yield* Effect.context<never>();
-        const runs = Metric.withAttributes(jobRuns, {
-          job_name: "dispatch",
-          status: "ok",
-        });
-        const completedPass = Effect.promise(async () => {
-          const target = ++completed;
-          await vi.waitFor(
-            () =>
-              expect(runs.valueUnsafe(context).count).toBeGreaterThanOrEqual(
-                target,
-              ),
-            { interval: 5, timeout: 10000 },
-          );
-        });
-        const failures = yield* Queue.unbounded<void>();
-        const attempts: Attempt[] = [];
-        let reads = 0;
-        const queue = yield* AlertQueue;
-        const worker = DispatchWorkerLive.pipe(
-          Layer.provide(HealthStateLive),
-          Layer.provide(
-            Layer.succeed(AlertQueue, {
-              ...queue,
-              pendingPage: (since, after) =>
-                Effect.sync(() => {
-                  reads++;
-                }).pipe(
-                  Effect.andThen(queue.pendingPage(since, after)),
-                  Effect.tapError(() => Queue.offer(failures, undefined)),
-                ),
-            }),
-          ),
-          Layer.provide(
-            Layer.succeed(AlertSender, {
-              send: (channelId, message) =>
-                Effect.suspend(() => {
-                  const attempt = { channelId, message };
-                  attempts.push(attempt);
-                  return send(attempt);
-                }),
-            }),
-          ),
-        );
-        yield* Effect.gen(function* () {
-          const { wake } = yield* DispatchWorker;
-          yield* exercise({
-            attempts,
-            completedPass,
-            failedRead: Queue.take(failures),
-            readCount: () => reads,
-            wake,
-          });
-        }).pipe(Effect.provide(worker));
+        const { runOnce } = yield* DispatchPass;
+        yield* exercise({ attempts, runOnce });
       }).pipe(
         Effect.provideService(Metric.MetricRegistry, new Map()),
         Effect.provide(TestClock.layer()),
         Effect.provide(
-          AlertQueueLive.pipe(
-            Layer.provide(DatabaseLive),
+          DispatchPassLive.pipe(
+            Layer.provide([HealthStateLive, sender, AlertQueueLive]),
+          ),
+        ),
+        Effect.provide(
+          DatabaseLive.pipe(
             Layer.provide(
               ConfigProvider.layer(
                 ConfigProvider.fromUnknown({
@@ -160,18 +117,57 @@ describe("Effect dispatch worker", () => {
         ),
       ),
     );
+  };
+
+  const withWorker = (
+    send: (attempt: Attempt) => Effect.Effect<void, unknown>,
+    exercise: (worker: {
+      attempts: Attempt[];
+      wake: Effect.Effect<void>;
+      completedPass: Effect.Effect<void>;
+      failedPass: Effect.Effect<void>;
+      passCount: () => number;
+    }) => Effect.Effect<void>,
+  ) =>
+    withPass(send, ({ attempts, runOnce }) =>
+      Effect.gen(function* () {
+        const successes = yield* Queue.unbounded<void>();
+        const failures = yield* Queue.unbounded<void>();
+        let started = 0;
+        const observedPass = Layer.succeed(DispatchPass, {
+          runOnce: Effect.suspend(() => {
+            started++;
+            return runOnce;
+          }).pipe(
+            Effect.tap(() => Queue.offer(successes, undefined)),
+            Effect.tapError(() => Queue.offer(failures, undefined)),
+          ),
+        });
+        yield* DispatchWorker.use(({ wake }) =>
+          exercise({
+            attempts,
+            completedPass: Queue.take(successes),
+            failedPass: Queue.take(failures),
+            passCount: () => started,
+            wake,
+          }),
+        ).pipe(
+          Effect.provide(DispatchWorkerLive.pipe(Layer.provide(observedPass))),
+        );
+      }),
+    );
 
   it("scans only on wakes while idle", async () => {
     await withWorker(
       () => Effect.void,
-      ({ completedPass, readCount, wake }) =>
+      ({ completedPass, passCount, wake }) =>
         Effect.gen(function* () {
           yield* TestClock.adjust("30 minutes");
-          expect(readCount()).toBe(0);
+          expect(passCount()).toBe(0);
           yield* wake;
           yield* completedPass;
           yield* TestClock.adjust("30 minutes");
-          expect(readCount()).toBe(1);
+          expect(passCount()).toBe(1);
         }),
     );
   });
@@ -196,7 +192,7 @@ describe("Effect dispatch worker", () => {
     });
 
     let transient = true;
-    await withWorker(
+    await withPass(
       ({ channelId }) => {
         switch (channelId) {
           case "gone":
@@ -211,10 +207,9 @@ describe("Effect dispatch worker", () => {
             return Effect.void;
         }
       },
-      ({ attempts, completedPass, wake }) =>
+      ({ attempts, runOnce }) =>
         Effect.gen(function* () {
-          yield* wake;
-          yield* completedPass;
+          expect(yield* runOnce).toBe(NOW + MINUTE_MS);
 
           expect(attempts.map(({ channelId }) => channelId).sort()).toEqual([
             "access",
@@ -254,12 +249,11 @@ describe("Effect dispatch worker", () => {
               .map(({ channelId }) => channelId),
           ).toEqual(["gone", "gone"]);
 
-          yield* wake;
-          yield* completedPass;
+          expect(yield* runOnce).toBe(NOW + MINUTE_MS);
           expect(attempts).toHaveLength(5);
           transient = false;
           yield* TestClock.adjust("1 minute");
-          yield* completedPass;
+          expect(yield* runOnce).toBeUndefined();
           expect(attempts.map(({ channelId }) => channelId).slice(5)).toEqual([
             "retry",
           ]);
@@ -291,14 +285,12 @@ describe("Effect dispatch worker", () => {
       createdAt: new Date(NOW),
       speciesCode: "second",
     });
-    await withWorker(
+    await withPass(
       () => Effect.fail(discordFailure(10003)),
-      ({ attempts, wake, completedPass }) =>
+      ({ attempts, runOnce }) =>
         Effect.gen(function* () {
-          yield* wake;
-          yield* completedPass;
-          yield* wake;
-          yield* completedPass;
+          yield* runOnce;
+          yield* runOnce;
           expect(attempts).toHaveLength(1);
           expect(
             yield* Effect.promise(() =>
@@ -312,14 +304,12 @@ describe("Effect dispatch worker", () => {
   it("skips an alert exactly at the send-age cutoff without writing a delivery", async () => {
     await seedSubscription(db);
     await seedObservation(db, { createdAt: new Date(NOW - 15 * MINUTE_MS) });
-    await withWorker(
+    await withPass(
       () => Effect.void,
-      ({ attempts, completedPass, wake }) =>
+      ({ attempts, runOnce }) =>
         Effect.gen(function* () {
-          yield* wake;
-          yield* completedPass;
-          yield* wake;
-          yield* completedPass;
+          yield* runOnce;
+          yield* runOnce;
           expect(attempts).toEqual([]);
           expect(yield* Effect.promise(outcomes)).toEqual([]);
         }),
@@ -334,13 +324,13 @@ describe("Effect dispatch worker", () => {
 
     await withWorker(
       () => Effect.fail(discordFailure(0)),
-      ({ attempts, completedPass, readCount, wake }) =>
+      ({ attempts, completedPass, passCount, wake }) =>
         Effect.gen(function* () {
           yield* wake;
           yield* completedPass;
           expect(attempts).toHaveLength(1);
           yield* TestClock.adjust("30 minutes");
-          expect(readCount()).toBe(1);
+          expect(passCount()).toBe(1);
           yield* wake;
           yield* completedPass;
           expect(attempts).toHaveLength(1);
@@ -369,13 +359,12 @@ describe("Effect dispatch worker", () => {
       FROM generate_series(1, 5002) n
     `);
 
-    await withWorker(
+    await withPass(
       ({ channelId }) =>
         channelId === "retry" ? Effect.fail(discordFailure(0)) : Effect.void,
-      ({ attempts, completedPass, readCount, wake }) =>
+      ({ attempts, runOnce }) =>
         Effect.gen(function* () {
-          yield* wake;
-          yield* completedPass;
+          expect(yield* runOnce).toBe(NOW + MINUTE_MS);
           expect(attempts.map(({ channelId }) => channelId).sort()).toEqual([
             "healthy",
             "retry",
@@ -384,8 +373,6 @@ describe("Effect dispatch worker", () => {
           expect(yield* Effect.promise(outcomes)).toMatchObject([
             { alertId: "verfly:05002", channelId: "healthy", status: "sent" },
           ]);
-          yield* TestClock.adjust(MINUTE_MS - 1);
-          expect(readCount()).toBe(2);
         }),
     );
   });
@@ -399,17 +386,17 @@ describe("Effect dispatch worker", () => {
     try {
       await withWorker(
         () => Effect.void,
-        ({ attempts, completedPass, failedRead, readCount, wake }) =>
+        ({ attempts, completedPass, failedPass, passCount, wake }) =>
           Effect.gen(function* () {
             yield* wake;
-            yield* failedRead;
+            yield* failedPass;
             yield* Effect.promise(() =>
               db.execute(
                 sql`ALTER TABLE test_hidden_deliveries RENAME TO deliveries`,
               ),
             );
             yield* TestClock.adjust(MINUTE_MS - 1);
-            expect(readCount()).toBe(1);
+            expect(passCount()).toBe(1);
             yield* TestClock.adjust(1);
             yield* completedPass;
             expect(attempts).toHaveLength(1);
@@ -478,12 +465,11 @@ describe("Effect dispatch worker", () => {
       sql`ALTER TABLE deliveries ADD CONSTRAINT test_reject_channel CHECK (channel_id <> 'rejected')`,
     );
     try {
-      await withWorker(
+      await withPass(
         () => Effect.void,
-        ({ attempts, completedPass, wake }) =>
+        ({ attempts, runOnce }) =>
           Effect.gen(function* () {
-            yield* wake;
-            yield* completedPass;
+            yield* runOnce;
             expect(yield* Effect.promise(outcomes)).toMatchObject([
               { channelId: "healthy", status: "sent" },
             ]);
@@ -493,7 +479,7 @@ describe("Effect dispatch worker", () => {
               ),
             );
             yield* TestClock.adjust("1 minute");
-            yield* completedPass;
+            yield* runOnce;
             expect(attempts.map((a) => a.channelId).sort()).toEqual([
               "healthy",
               "rejected",
@@ -518,19 +504,19 @@ describe("Effect dispatch worker", () => {
     const release = Deferred.makeUnsafe<void>();
     const occupied = Deferred.makeUnsafe<void>();
     let started = 0;
-    await withWorker(
+    await withPass(
       () =>
         Effect.gen(function* () {
           if (++started === 4) yield* Deferred.succeed(occupied, undefined);
           yield* Deferred.await(release);
         }),
-      ({ attempts, completedPass, wake }) =>
+      ({ attempts, runOnce }) =>
         Effect.gen(function* () {
-          yield* wake;
+          const pass = yield* Effect.forkChild(runOnce);
           yield* Deferred.await(occupied);
           yield* TestClock.adjust(1);
           yield* Deferred.succeed(release, undefined);
-          yield* completedPass;
+          yield* Fiber.join(pass);
           expect(attempts).toHaveLength(4);
           expect(
             (yield* Effect.promise(outcomes)).map((row) => row.status).sort(),
@@ -553,7 +539,7 @@ describe("Effect dispatch worker", () => {
               Effect.andThen(Deferred.await(releaseSend)),
             )
           : Effect.void,
-      ({ attempts, completedPass, readCount, wake }) =>
+      ({ attempts, completedPass, passCount, wake }) =>
         Effect.gen(function* () {
           yield* wake;
           yield* Deferred.await(firstSend);
@@ -566,7 +552,7 @@ describe("Effect dispatch worker", () => {
           yield* wake;
           yield* wake;
           yield* TestClock.adjust("1 minute");
-          expect(readCount()).toBe(1);
+          expect(passCount()).toBe(1);
           expect(attempts).toHaveLength(1);
           expect(yield* Effect.promise(outcomes)).toEqual([]);
 
@@ -574,7 +560,7 @@ describe("Effect dispatch worker", () => {
           yield* completedPass;
           yield* completedPass;
           yield* Effect.yieldNow;
-          expect(readCount()).toBe(2);
+          expect(passCount()).toBe(2);
           expect(attempts).toHaveLength(2);
           expect(yield* Effect.promise(outcomes)).toEqual([
             {
@@ -592,7 +578,7 @@ describe("Effect dispatch worker", () => {
           ]);
 
           yield* TestClock.adjust("30 minutes");
-          expect(readCount()).toBe(2);
+          expect(passCount()).toBe(2);
           expect(attempts).toHaveLength(2);
         }),
     );
@@ -606,18 +592,18 @@ describe("Effect dispatch worker", () => {
     const firstSend = Deferred.makeUnsafe<void>();
     const releaseSend = Deferred.makeUnsafe<void>();
 
-    await withWorker(
+    await withPass(
       () =>
         Deferred.succeed(firstSend, undefined).pipe(
           Effect.andThen(Deferred.await(releaseSend)),
         ),
-      ({ attempts, completedPass, wake }) =>
+      ({ attempts, runOnce }) =>
         Effect.gen(function* () {
-          yield* wake;
+          const pass = yield* Effect.forkChild(runOnce);
           yield* Deferred.await(firstSend);
           yield* TestClock.adjust(1);
           yield* Deferred.succeed(releaseSend, undefined);
-          yield* completedPass;
+          yield* Fiber.join(pass);
           expect(attempts).toHaveLength(1);
           expect(yield* Effect.promise(outcomes)).toMatchObject([
             { alertId: "verfly:S001", status: "sent" },

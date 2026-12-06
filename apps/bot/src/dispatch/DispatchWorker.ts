@@ -50,12 +50,12 @@ interface RecordSent
 const RecordSent = Request.of<RecordSent>();
 
 const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
+  queue: typeof AlertQueue.Service,
+  sender: typeof AlertSender.Service,
   pending: PendingAlertRow[],
   retryTimes: Map<string, RetryWindow>,
   goneChannels: Set<string>,
 ) {
-  const queue = yield* AlertQueue;
-  const sender = yield* AlertSender;
   const sendSlots = yield* Semaphore.make(SEND_CONCURRENCY);
   // Channels can share an INSERT while each waits for its own durable outcome.
   const sentLedger = RequestResolver.make<RecordSent>((entries) =>
@@ -178,40 +178,54 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
   );
 });
 
-const dispatch = Effect.fn("DispatchWorker.pass")(function* (
-  retryTimes: Map<string, RetryWindow>,
-) {
+const makeDispatchPass = Effect.gen(function* () {
   const queue = yield* AlertQueue;
+  const sender = yield* AlertSender;
   const health = yield* HealthState;
-  yield* health.recordDispatchTick;
-  const started = yield* Clock.currentTimeMillis;
-  for (const [key, window] of retryTimes) {
-    if (window.retryAt <= started || window.expiresAt <= started)
-      retryTimes.delete(key);
-  }
-  const goneChannels = new Set<string>();
-  let after: PendingAlertRow | undefined;
-  for (;;) {
-    const now = yield* Clock.currentTimeMillis;
-    const pending = yield* queue.pendingPage(
-      new Date(now - DISPATCH_WINDOW_MS),
-      after,
-    );
-    if (!after) yield* Metric.update(queueDepth, pending.length);
-    yield* dispatchPage(pending, retryTimes, goneChannels);
-    if (pending.length < PENDING_ALERT_LIMIT) break;
-    // Advance past this page even when its alerts still lack ledger rows.
-    after = pending.at(-1);
-  }
-
-  let retryAt: number | undefined;
-  for (const window of retryTimes.values()) {
-    if (window.retryAt < window.expiresAt) {
-      retryAt = Math.min(retryAt ?? window.retryAt, window.retryAt);
+  const retryTimes = new Map<string, RetryWindow>();
+  const lock = yield* Semaphore.make(1);
+  const runOnce = Effect.gen(function* () {
+    yield* health.recordDispatchTick;
+    const started = yield* Clock.currentTimeMillis;
+    for (const [key, window] of retryTimes) {
+      if (window.retryAt <= started || window.expiresAt <= started)
+        retryTimes.delete(key);
     }
-  }
-  return retryAt;
+    const goneChannels = new Set<string>();
+    let after: PendingAlertRow | undefined;
+    for (;;) {
+      const now = yield* Clock.currentTimeMillis;
+      const pending = yield* queue.pendingPage(
+        new Date(now - DISPATCH_WINDOW_MS),
+        after,
+      );
+      if (!after) yield* Metric.update(queueDepth, pending.length);
+      yield* dispatchPage(queue, sender, pending, retryTimes, goneChannels);
+      if (pending.length < PENDING_ALERT_LIMIT) break;
+      // Advance past this page even when its alerts still lack ledger rows.
+      after = pending.at(-1);
+    }
+
+    let retryAt: number | undefined;
+    for (const window of retryTimes.values()) {
+      if (window.retryAt < window.expiresAt) {
+        retryAt = Math.min(retryAt ?? window.retryAt, window.retryAt);
+      }
+    }
+    return retryAt;
+  }).pipe(
+    Effect.withSpan("DispatchWorker.pass"),
+    withJobTelemetry("dispatch"),
+    lock.withPermit,
+  );
+  return { runOnce };
 });
+
+export class DispatchPass extends Context.Service<
+  DispatchPass,
+  Effect.Success<typeof makeDispatchPass>
+>()("DispatchPass") {}
+export const DispatchPassLive = Layer.effect(DispatchPass, makeDispatchPass);
 
 export class DispatchWorker extends Context.Service<
   DispatchWorker,
@@ -221,6 +235,7 @@ export class DispatchWorker extends Context.Service<
 export const DispatchWorkerLive = Layer.effect(
   DispatchWorker,
   Effect.gen(function* () {
+    const { runOnce } = yield* DispatchPass;
     const wakeups = yield* Queue.dropping<void>(1);
     const wake = Queue.offer(wakeups, undefined).pipe(Effect.asVoid);
 
@@ -228,7 +243,6 @@ export const DispatchWorkerLive = Layer.effect(
     // for either that signal or the deadline left by unresolved work.
     yield* Effect.forkScoped(
       Effect.gen(function* () {
-        const retryTimes = new Map<string, RetryWindow>();
         let retryAt: number | undefined;
         for (;;) {
           const take = Queue.take(wakeups);
@@ -239,8 +253,7 @@ export const DispatchWorkerLive = Layer.effect(
             yield* take.pipe(Effect.timeoutOption(Math.max(0, retryAt - now)));
           }
 
-          retryAt = yield* dispatch(retryTimes).pipe(
-            withJobTelemetry("dispatch"),
+          retryAt = yield* runOnce.pipe(
             Effect.catchCause((cause) =>
               Effect.logError("Dispatch pass failed", cause).pipe(
                 Effect.andThen(Clock.currentTimeMillis),
