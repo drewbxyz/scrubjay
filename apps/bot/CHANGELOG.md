@@ -1,5 +1,11 @@
 # bot
 
+## 0.4.0
+
+### Minor Changes
+
+- b49d73c: Continue the `scrubjay-discord` image version series from 0.3.0 and keep the internal Discord package private.
+
 ## 1.1.0
 
 ### Minor Changes
