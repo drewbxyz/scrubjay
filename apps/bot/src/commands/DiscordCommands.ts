@@ -178,7 +178,7 @@ const handleSlashCommand = (
 
   return run(interaction, `subscription ${subcommand.name}`, ({ ack, edit }) =>
     Effect.gen(function* () {
-      const channelId = interaction.channel_id;
+      const channelId = interaction.channel?.id;
       if (!hasAdministrator(interaction) || !channelId) {
         return yield* ack(reply(PERMISSION_DENIED, true));
       }
@@ -244,9 +244,9 @@ const handleComponent = (
 
       yield* ack({ type: CALLBACK.DEFERRED_UPDATE_MESSAGE });
       if (selected !== undefined) {
-        yield* unsubscribe(interaction.channel_id, selected);
+        yield* unsubscribe(interaction.channel.id, selected);
       }
-      const result = yield* subscriptionPage(interaction.channel_id, page);
+      const result = yield* subscriptionPage(interaction.channel.id, page);
       return yield* edit(subscriptionListView(result));
     }),
   );

@@ -96,7 +96,7 @@ describe("Effect subscription operations and Discord interactions", () => {
     runDatabase(
       handleInteraction({
         application_id: "application-id",
-        channel_id: channelId,
+        channel: { id: channelId, type: 0 },
         guild_id: "guild-id",
         id: ((BigInt(Date.now()) - 1_420_070_400_000n) << 22n).toString(),
         member: { permissions: "8" },

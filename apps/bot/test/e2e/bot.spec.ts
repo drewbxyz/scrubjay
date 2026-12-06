@@ -210,7 +210,7 @@ it("boots the compiled bot, suppresses startup observations, handles Discord eve
     ).toString();
     dispatch(socket, "INTERACTION_CREATE", {
       application_id: applicationId,
-      channel_id: channelId,
+      channel: { id: channelId, type: 0 },
       data: { name: "ping", type: 1 },
       guild_id: guildId,
       id: interactionId,
