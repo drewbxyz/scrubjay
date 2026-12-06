@@ -4,9 +4,11 @@ import { EBirdObservation } from "@scrubjay/ebird";
 import { Clock, Context, Effect, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { AppLive, routerConfig } from "./app.ts";
-import { hotspots } from "./data/hotspots.ts";
 
 const notablePath = "/v2/data/obs/US-CA/recent/notable";
+const decodeObservations = Schema.decodeUnknownSync(
+  Schema.Array(EBirdObservation),
+);
 
 function serveMock(t: TestContext, context = Context.empty()) {
   const { handler, dispose } = HttpRouter.toWebHandler(AppLive, {
@@ -14,10 +16,11 @@ function serveMock(t: TestContext, context = Context.empty()) {
     routerConfig,
   });
   t.after(dispose);
-  return (path: string, apiKey?: string) =>
+  return (path: string, apiKey?: string, method = "GET") =>
     handler(
       new Request(`http://localhost${path}`, {
         headers: apiKey ? { "x-ebirdapitoken": apiKey } : undefined,
+        method,
       }),
       context,
     );
@@ -29,7 +32,10 @@ test("serves API information and health publicly", async (t) => {
   const index = await request("/");
   assert.equal(index.status, 200);
   assert.deepEqual(await index.json(), {
-    endpoints: ["GET /v2/data/obs/{regionCode}/recent/notable"],
+    endpoints: [
+      "GET /v2/data/obs/{regionCode}/recent/notable",
+      "GET /v2/ref/taxonomy/ebird",
+    ],
     message: "Mock API Server for Development",
     version: "2.0",
   });
@@ -73,34 +79,140 @@ test("protects the v2 prefix and keeps JSON error responses", async (t) => {
   assert.deepEqual(await region.json(), { error: "Region not found" });
 });
 
-test("limits fixture results and reuses observations generated in the back window", async (t) => {
+test("serves a stable full snapshot with checklist and media metadata", async (t) => {
   const request = serveMock(t);
-  const readObservations = async (maxResults: number) => {
-    const response = await request(
-      `${notablePath}?back=1&hotspot=true&maxResults=${maxResults}`,
-      "test-api-key",
-    );
+  const readObservations = async (query: string, path = notablePath) => {
+    const response = await request(`${path}?${query}`, "test-api-key");
     assert.equal(response.status, 200);
-    return Schema.decodeUnknownSync(Schema.Array(EBirdObservation))(
-      await response.json(),
-    );
+    return decodeObservations(await response.json());
   };
 
-  const first = await readObservations(2);
-  assert.equal(first.length, 2);
-  const locationIds = new Set(
-    hotspots["US-CA"]?.map((hotspot) => hotspot.locId),
+  const baseline = await readObservations("back=7&detail=full");
+  assert.equal(baseline.length, 7);
+  assert.deepEqual(await readObservations("back=7&detail=full"), baseline);
+  const media = baseline.filter(
+    (row) => row.subId === "S100000001" && row.speciesCode === "rettro",
   );
-  for (const observation of first) {
-    assert.equal(observation.subnational1Code, "US-CA");
-    assert.ok(locationIds.has(observation.locId));
-    assert.ok(observation.speciesCode);
-    assert.equal(observation.obsReviewed, true);
-  }
+  assert.deepEqual(
+    media.map(({ evidence }) => evidence),
+    ["P", "P", "A", "V"],
+  );
+  assert.equal(new Set(media.map(({ obsId }) => obsId)).size, 4);
+  assert.ok(media.every(({ hasRichMedia }) => hasRichMedia));
 
-  const second = await readObservations(12);
-  assert.equal(second.length, 12);
-  assert.deepEqual(second.slice(0, first.length), first);
+  const limit = await readObservations("back=1&detail=full&maxResults=2");
+  assert.deepEqual(limit, baseline.slice(0, 2));
+  const recent = await readObservations("back=1&detail=full");
+  assert.deepEqual(
+    recent,
+    baseline.filter((row) => row.subId !== "S100000003"),
+  );
+  const hotspots = await readObservations("hotspot=true&detail=full");
+  assert.deepEqual(
+    hotspots,
+    baseline.filter((row) => !row.locationPrivate),
+  );
+  const provisional = await readObservations(
+    "includeProvisional=true&detail=full",
+  );
+  assert.equal(provisional.length, baseline.length + 1);
+  assert.equal(
+    provisional.find((row) => row.speciesCode === "gyrfal")?.obsReviewed,
+    false,
+  );
+  assert.deepEqual(
+    await readObservations(
+      "detail=full",
+      notablePath.replace("US-CA", "US-CA-075"),
+    ),
+    baseline.filter((row) => row.subnational2Code === "US-CA-075"),
+  );
+  assert.deepEqual(await readObservations("detail=full"), baseline);
+});
+
+test("defaults to simple detail and rejects invalid query parameters", async (t) => {
+  const request = serveMock(t);
+  const key = "test-api-key";
+  const response = await request(notablePath, key);
+  assert.equal(response.status, 200);
+  const rows = await response.json();
+  assert.ok(Array.isArray(rows));
+  const [row] = rows;
+  assert.equal(row.subId, "S100000001");
+  assert.ok(!Object.hasOwn(row, "evidence"));
+  assert.ok(!Object.hasOwn(row, "obsId"));
+  assert.ok(!Object.hasOwn(row, "hasRichMedia"));
+
+  for (const query of [
+    "back=0",
+    "back=31",
+    "maxResults=10001",
+    "maxResults=1bird",
+    "detail=other",
+    "hotspot=yes",
+    "includeProvisional=true&includeProvisional=false",
+  ]) {
+    assert.equal((await request(`${notablePath}?${query}`, key)).status, 400);
+  }
+});
+
+test("serves the bot taxonomy request without a token", async (t) => {
+  const request = serveMock(t);
+  const response = await request("/v2/ref/taxonomy/ebird?fmt=json");
+  assert.equal(response.status, 200);
+  const rows = Schema.decodeUnknownSync(
+    Schema.Array(
+      Schema.Struct({
+        category: Schema.NonEmptyString,
+        comName: Schema.NonEmptyString,
+        sciName: Schema.NonEmptyString,
+        speciesCode: Schema.NonEmptyString,
+      }),
+    ),
+  )(await response.json());
+  assert.ok(rows.length > 0);
+  assert.equal(
+    new Set(rows.map(({ speciesCode }) => speciesCode)).size,
+    rows.length,
+  );
+  assert.ok(
+    rows.some(
+      ({ speciesCode, category }) =>
+        speciesCode === "rettro" && category === "species",
+    ),
+  );
+});
+
+test("changes snapshots only when explicitly selected with a dev token", async (t) => {
+  const request = serveMock(t);
+  const key = "test-api-key";
+  const control = "/__test/snapshot";
+  const read = async () => {
+    const response = await request(`${notablePath}?detail=full`, key);
+    assert.equal(response.status, 200);
+    const rows = await response.json();
+    assert.ok(Array.isArray(rows));
+    return rows;
+  };
+  const baseline = await read();
+
+  assert.equal(
+    (await request(`${control}/updated`, undefined, "POST")).status,
+    401,
+  );
+  assert.equal((await request(`${control}/unknown`, key, "POST")).status, 404);
+  assert.deepEqual(await read(), baseline);
+  assert.equal((await request(`${control}/updated`, key, "POST")).status, 200);
+  const updated = await read();
+  assert.equal(updated.length, baseline.length + 2);
+  assert.deepEqual(await read(), updated);
+  assert.equal(
+    (await request(`${control}/malformed`, key, "POST")).status,
+    200,
+  );
+  assert.equal((await read()).length, updated.length + 1);
+  assert.equal((await request(`${control}/baseline`, key, "POST")).status, 200);
+  assert.deepEqual(await read(), baseline);
 });
 
 test("allows exactly 10,000 requests per key in a 24-hour window", async (t) => {

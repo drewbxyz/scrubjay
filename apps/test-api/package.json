@@ -2,20 +2,19 @@
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@scrubjay/ebird": "workspace:*",
-    "effect": "catalog:",
-    "moment-timezone": "^0.5.48"
+    "effect": "catalog:"
   },
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
     "@types/node": "^26.6.5",
     "typescript": "catalog:"
   },
-  "main": "src/index.ts",
+  "main": "src/main.ts",
   "name": "test-api",
   "private": true,
   "scripts": {
     "check-types": "tsc --noEmit",
-    "dev": "node --watch src/index.ts",
+    "dev": "node --watch src/main.ts",
     "test": "node --test src/app.test.ts"
   },
   "type": "module",
