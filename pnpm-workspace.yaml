@@ -18,6 +18,8 @@ minimumReleaseAgeExclude:
   - picomatch@2.3.2
   - undici@6.27.0
 overrides:
+  archiver-utils@5>glob: ^14.0.6
+  cross-spawn@>=7.0.0 <7.1.1: ^7.1.1
   esbuild@<=0.24.2: ^0.25.0
   flatted@<3.4.2: ^3.4.2
   picomatch@<2.3.2: ^2.3.2
