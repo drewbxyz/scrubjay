@@ -6,13 +6,15 @@ The driver calls the same dispatch pass and telemetry wrapper as the worker, wit
 
 ## Results
 
-Each workload started with a fresh database clone. Pass zero includes database connection setup and the first full sweep. The table uses the next 20 passes, alternating idle and active, with 10 samples for each median. The baseline varied substantially across passes. For example, individual one-minute idle passes took 183–2,071 ms before the change and 4–13 ms after it. The CSV contains all samples, including pass zero.
+The benchmark advances a test clock and calls dispatch directly. In production, a successful regional ingest poll wakes dispatch (every 15 minutes by default), or a retry deadline wakes it after a failure.
 
-| Interval and work | Original sweep | Incremental sweep | Original full pass | Incremental full pass | Full pass speedup |
+Each workload started with a fresh database clone. Pass zero includes database connection setup and the first full sweep. The table uses the next 20 passes, alternating zero-pending and active passes, with 10 samples for each median. The baseline varied substantially across passes. For example, individual simulated wakes with zero pending alerts in the one-minute scenario took 183–2,071 ms before the change and 4–13 ms after it. The CSV contains all samples, including pass zero.
+
+| Test-clock interval and workload | Original sweep | Incremental sweep | Original full pass | Incremental full pass | Full pass speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 minute, idle | 1,360.5 ms | 3.8 ms | 1,364.2 ms | 7.2 ms | 190× |
+| 1 minute (simulated wake, zero pending alerts) | 1,360.5 ms | 3.8 ms | 1,364.2 ms | 7.2 ms | 190× |
 | 1 minute, 5 sends | 1,328.2 ms | 2.2 ms | 1,335.7 ms | 7.6 ms | 175× |
-| 15 minutes, idle between bursts | 217.4 ms | 4.2 ms | 220.2 ms | 5.7 ms | 39× |
+| 15 minutes between bursts (simulated wake, zero pending alerts) | 217.4 ms | 4.2 ms | 220.2 ms | 5.7 ms | 39× |
 | 15 minutes, 560 sends | 202.5 ms | 4.3 ms | 329.2 ms | 157.9 ms | 2.1× |
 | 15 minutes, 100 expired alerts | 1,280.4 ms | 6.3 ms | 1,286.7 ms | 10.5 ms | 123× |
 
