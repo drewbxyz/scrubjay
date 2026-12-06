@@ -81,7 +81,7 @@ jobs:
         id: metadata
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.package.name }}
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/scrubjay-discord
           tags: |
             type=semver,pattern={{version}},value=${{ matrix.package.version }}
 

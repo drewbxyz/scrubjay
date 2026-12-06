@@ -67,7 +67,7 @@ jobs:
           file: ./apps/bot/Dockerfile
           push: false
           load: true
-          tags: bot:smoke
+          tags: scrubjay-discord:smoke
           cache-from: type=gha,scope=bot
           cache-to: type=gha,mode=max,scope=bot
 
@@ -75,7 +75,7 @@ jobs:
       # and reaches an intentionally absent service on loopback.
       - name: Smoke-test image
         env:
-          IMAGE: bot:smoke
+          IMAGE: scrubjay-discord:smoke
         run: |
           output=$(timeout 60 docker run --rm --network none \
             -e DATABASE_URL=postgres://stub:stub@127.0.0.1:5432/stub \
@@ -105,7 +105,7 @@ jobs:
           for pass in 1 2; do
             docker run --rm --network migration-test \
               -e DATABASE_URL=postgres://postgres:ci@migration-db/scrubjay \
-              bot:smoke node dist/db/migrate.js
+              scrubjay-discord:smoke node dist/db/migrate.js
           done
           docker exec migration-db psql -U postgres -d scrubjay -v ON_ERROR_STOP=1 \
             -c 'SELECT state_code FROM channel_ebird_subscriptions LIMIT 1'

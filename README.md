@@ -60,7 +60,7 @@ The Effect bot polls eBird every 15 minutes by default. For one-minute test poll
 
 ## Deploying the Effect bot
 
-Changesets releases publish versioned images to `ghcr.io/drewbxyz/bot`. Use the same image tag for the migration job and bot service. Supply a production `DATABASE_URL`, `DISCORD_TOKEN`, and `EBIRD_TOKEN` through your deployment environment. The database host must be reachable from the container. Leave `EBIRD_BASE_URL` unset to use live eBird.
+Changesets releases publish versioned images to `ghcr.io/drewbxyz/scrubjay-discord`. Use the same image tag for the migration job and bot service. Supply a production `DATABASE_URL`, `DISCORD_TOKEN`, and `EBIRD_TOKEN` through your deployment environment. The database host must be reachable from the container. Leave `EBIRD_BASE_URL` unset to use live eBird.
 
 Run the migration job once and wait for it to exit successfully before starting the service. For example, with the variables exported in your shell and `IMAGE` set to the released image and tag:
 
