@@ -2,6 +2,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.3.6",
     "@changesets/cli": "^2.31.1",
+    "@types/node": "^26.6.5",
     "turbo": "^2.11.10"
   },
   "name": "scrubjay-monorepo",
@@ -10,9 +11,13 @@
   "scripts": {
     "build": "turbo run build",
     "check-types": "turbo run check-types",
-    "dev": "turbo run dev",
+    "dev": "turbo watch dev",
+    "dev:bot": "turbo watch dev --filter=bot",
     "format-and-lint": "biome check .",
     "format-and-lint:fix": "biome check . --write",
-    "test": "turbo run test"
+    "start": "turbo run bot#start",
+    "test": "turbo run test",
+    "test:e2e": "turbo run bot#test:e2e",
+    "test:integration": "turbo run bot#test:integration"
   }
 }

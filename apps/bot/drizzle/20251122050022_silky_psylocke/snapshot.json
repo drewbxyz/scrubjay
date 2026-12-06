@@ -1,0 +1,146 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "17c6dfd7-1fbd-49dd-827e-0ae2bdfaa669",
+  "prevIds": [
+    "c0d0dc8e-b5f7-411e-aa7c-232cbe2ec39c"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "rss_items"
+      ],
+      "writes": [
+        "s|fk|public.rss_items.rss_items_id_rss_sources_id_fk",
+        "n|fk|public.rss_items.rss_items_id_rss_sources_id_fk",
+        "e|fk|public.rss_items.rss_items_id_rss_sources_id_fk",
+        "n|con|public.rss_items.rss_items_id_rss_sources_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.rss_items",
+        "n|sch|public",
+        "e|col|public.rss_items.id"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "rss_items",
+        "source_id"
+      ],
+      "writes": [
+        "s|col|public.rss_items.source_id",
+        "n|col|public.rss_items.source_id",
+        "e|col|public.rss_items.source_id"
+      ],
+      "reads": [
+        "n|tbl|public.rss_items",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "rss_items"
+      ],
+      "writes": [
+        "s|pk|public.rss_items",
+        "n|pk|public.rss_items",
+        "e|pk|public.rss_items",
+        "n|con|public.rss_items.rss_items_pkey",
+        "n|rel|public.rss_items_pkey"
+      ],
+      "reads": [
+        "n|tbl|public.rss_items",
+        "n|sch|public",
+        "n|col|public.rss_items.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "rss_items"
+      ],
+      "writes": [
+        "s|fk|public.rss_items.rss_items_source_id_rss_sources_id_fk",
+        "n|fk|public.rss_items.rss_items_source_id_rss_sources_id_fk",
+        "e|fk|public.rss_items.rss_items_source_id_rss_sources_id_fk",
+        "n|con|public.rss_items.rss_items_source_id_rss_sources_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.rss_items",
+        "n|sch|public",
+        "n|tbl|public.rss_sources",
+        "n|sch|public",
+        "n|col|public.rss_items.source_id",
+        "n|col|public.rss_sources.id",
+        "e|uniqueness|public.rss_sources.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "rss_items",
+        "name": "source_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "rss_items",
+        "name": "rss_items_source_id_rss_sources_id_fk",
+        "nameExplicit": false,
+        "columns": [
+          "source_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "rss_sources",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "CASCADE",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "rss_items",
+        "name": "rss_items_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"rss_items\",\"rss_items_id_rss_sources_id_fk\"]"
+    }
+  ]
+}

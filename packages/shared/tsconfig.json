@@ -1,0 +1,6 @@
+{
+  "compilerOptions": {
+    "declaration": true
+  },
+  "extends": "@scrubjay/typescript-config/base.json"
+}

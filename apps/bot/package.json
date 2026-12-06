@@ -1,0 +1,50 @@
+{
+  "author": "",
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/sql-pg": "^4.2.0",
+    "@scrubjay/discord": "workspace:*",
+    "@scrubjay/ebird": "workspace:*",
+    "@scrubjay/shared": "workspace:*",
+    "dfx": "catalog:",
+    "drizzle-orm": "1.0.0-rc.6",
+    "effect": "catalog:"
+  },
+  "description": "",
+  "devDependencies": {
+    "@scrubjay/typescript-config": "workspace:*",
+    "@testcontainers/postgresql": "^12.2.1",
+    "@types/node": "^26.6.5",
+    "@types/pg": "^8.15.5",
+    "@types/ws": "^8.18.2",
+    "@vitest/coverage-v8": "^4.1.12",
+    "drizzle-kit": "1.0.0-rc.6",
+    "pg": "^8.23.1",
+    "typescript": "catalog:",
+    "vitest": "^4.1.12",
+    "ws": "^8.23.1"
+  },
+  "files": [
+    "dist",
+    "drizzle"
+  ],
+  "keywords": [],
+  "license": "ISC",
+  "name": "bot",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "db:check": "drizzle-kit check",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "dev": "pnpm start",
+    "start": "node --enable-source-maps dist/main.js",
+    "test": "vitest run --project unit",
+    "test:cov": "vitest run --coverage --project unit --project integration",
+    "test:e2e": "vitest run --project e2e",
+    "test:integration": "vitest run --project integration"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

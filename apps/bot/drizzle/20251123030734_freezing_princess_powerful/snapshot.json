@@ -1,0 +1,55 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4b4a9bb3-9220-4208-9844-6bde772bed60",
+  "prevIds": [
+    "17c6dfd7-1fbd-49dd-827e-0ae2bdfaa669"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_pk",
+      "statementTarget": [
+        "table",
+        "public",
+        "channel_rss_subscriptions"
+      ],
+      "writes": [
+        "s|pk|public.channel_rss_subscriptions",
+        "n|pk|public.channel_rss_subscriptions",
+        "e|pk|public.channel_rss_subscriptions",
+        "n|con|public.channel_rss_subscriptions.channel_rss_subscriptions_channel_id_id_pk",
+        "n|rel|public.channel_rss_subscriptions_channel_id_id_pk"
+      ],
+      "reads": [
+        "n|tbl|public.channel_rss_subscriptions",
+        "n|sch|public",
+        "n|col|public.channel_rss_subscriptions.channel_id",
+        "n|col|public.channel_rss_subscriptions.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "channel_rss_subscriptions",
+        "name": "channel_rss_subscriptions_channel_id_id_pk",
+        "columns": [
+          "channel_id",
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "columns\u0000[\"public\",\"channel_rss_subscriptions\",\"id\"]",
+      "set": {
+        "notNull": true
+      }
+    }
+  ]
+}

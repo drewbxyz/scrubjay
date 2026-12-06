@@ -1,19 +1,22 @@
 {
   "dependencies": {
-    "express": "^4.22.3",
+    "@effect/platform-node": "catalog:",
+    "@scrubjay/ebird": "workspace:*",
+    "effect": "catalog:",
     "moment-timezone": "^0.5.48"
   },
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
-    "@types/express": "^5.0.6",
-    "@typescript/native-preview": "7.0.0-dev.20260707.2"
+    "@types/node": "^26.6.5",
+    "typescript": "catalog:"
   },
   "main": "src/index.ts",
   "name": "test-api",
   "private": true,
   "scripts": {
-    "check-types": "tsgo --noEmit",
-    "dev": "node --watch src/index.ts"
+    "check-types": "tsc --noEmit",
+    "dev": "node --watch src/index.ts",
+    "test": "node --test src/app.test.ts"
   },
   "type": "module",
   "version": "1.0.0"

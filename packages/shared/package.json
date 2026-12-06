@@ -1,0 +1,24 @@
+{
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@scrubjay/typescript-config": "workspace:*",
+    "@types/node": "^26.6.5",
+    "typescript": "catalog:"
+  },
+  "exports": {
+    "./Otel": "./dist/Otel.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "name": "@scrubjay/shared",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

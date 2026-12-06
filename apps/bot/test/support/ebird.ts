@@ -1,0 +1,28 @@
+export function observation(subId: string) {
+  return {
+    checklistId: subId,
+    comName: "Vermilion Flycatcher",
+    countryCode: "US",
+    countryName: "United States",
+    hasComments: false,
+    hasRichMedia: false,
+    howMany: 1,
+    lat: 37.3,
+    lng: -122,
+    locationPrivate: false,
+    locId: "L001",
+    locName: "Test Hotspot",
+    obsDt: new Date().toISOString(),
+    obsId: `obs-${subId}`,
+    obsReviewed: true,
+    obsValid: true,
+    presenceNoted: true,
+    sciName: "Pyrocephalus rubinus",
+    speciesCode: "verfly",
+    subId,
+    subnational1Code: "US-CA",
+    subnational1Name: "California",
+    subnational2Code: "US-CA-085",
+    subnational2Name: "Santa Clara",
+  };
+}

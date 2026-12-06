@@ -1,0 +1,72 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "c12c4b25-ebc7-4e19-9e59-5288ea013f04",
+  "prevIds": [
+    "06794336-5200-481f-a373-e77b979103a2"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "observations",
+        "obs_species_location_date_idx"
+      ],
+      "writes": [
+        "s|idx|public.obs_species_location_date_idx",
+        "n|idx|public.obs_species_location_date_idx",
+        "e|idx|public.obs_species_location_date_idx",
+        "n|rel|public.obs_species_location_date_idx"
+      ],
+      "reads": [
+        "n|tbl|public.observations",
+        "n|sch|public",
+        "n|col|public.observations.species_code",
+        "n|col|public.observations.location_id",
+        "n|col|public.observations.observation_date"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "observations",
+        "name": "obs_species_location_date_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "species_code",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "location_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "observation_date",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

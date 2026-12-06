@@ -1,7 +1,7 @@
 # Mock eBird API
 
-A mock of the one eBird API v2 endpoint ScrubJay consumes, for local development
-without a real eBird token.
+An Effect HTTP server that mocks the eBird API v2 endpoint ScrubJay consumes
+for local development without a real eBird token.
 
 ## Endpoints
 
@@ -35,8 +35,7 @@ curl -H "x-ebirdapitoken: test-api-key" \
   "http://localhost:8080/v2/data/obs/US-CA/recent/notable?back=7&detail=full"
 ```
 
-Responses match the eBird API v2 observation shape (see `eBirdObservation` in
-`src/routes/ebird.routes.ts`). Observations are generated randomly from the data
+Responses match the eBird API v2 observation shape (see `EBirdObservation` in `@scrubjay/ebird`). Observations are generated randomly from the data
 in `src/data/` (50+ species, California counties, 5 hotspot locations) and kept
 in memory per region, so repeated calls within the `back` window return a mix of
 previously served and fresh observations.
@@ -45,8 +44,9 @@ previously served and fresh observations.
 
 ```
 src/
+├── app.ts          # Effect HTTP routes and request middleware
 ├── data/           # Static data (species, regions, hotspots)
-├── middleware/     # Express middleware (auth, rate limiting)
+├── middleware/     # API token verification and rate limiting
 ├── routes/         # The notable-observations route
 └── index.ts        # Application entry point
 ```

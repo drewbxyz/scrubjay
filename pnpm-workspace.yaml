@@ -2,13 +2,16 @@ packages:
   - "apps/*"
   - "packages/*"
 allowBuilds:
-  '@nestjs/core': false
   '@swc/core': true
   cpu-features: false
   esbuild: true
-  necord: false
   protobufjs: false
   ssh2: false
+catalog:
+  '@effect/platform-node': ^4.2.0
+  dfx: ^1.1.2
+  effect: ^4.2.0
+  typescript: ^7.0.2
 minimumReleaseAgeExclude:
   - esbuild@0.25.12
   - flatted@3.4.2

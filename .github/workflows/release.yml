@@ -38,7 +38,16 @@ jobs:
           node-version-file: ".nvmrc"
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: Test
+        run: pnpm run test
+
+      - name: Run bot integration tests
+        run: pnpm test:integration
+
+      - name: Run bot end-to-end tests
+        run: pnpm test:e2e
 
       - name: Create release pull request
         id: publish
@@ -72,16 +81,16 @@ jobs:
         id: metadata
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.package.name }}
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/scrubjay-discord
           tags: |
             type=semver,pattern={{version}},value=${{ matrix.package.version }}
 
-      - name: Build and push scrubjay-discord image
-        if: matrix.package.name == 'scrubjay-discord'
+      - name: Build and push bot image
+        if: matrix.package.name == 'bot'
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: ./apps/scrubjay-discord/Dockerfile
+          file: ./apps/bot/Dockerfile
           push: true
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
