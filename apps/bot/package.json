@@ -5,7 +5,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check-types": "tsc -p tsconfig.json --noEmit",
-    "start": "node --enable-source-maps dist/main.js"
+    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js"
   },
   "keywords": [],
   "author": "",
