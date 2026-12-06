@@ -8,7 +8,7 @@ The driver calls the same dispatch pass and telemetry wrapper as the worker, wit
 
 The benchmark advances a test clock and calls dispatch directly. In production, a successful regional ingest poll wakes dispatch (every 15 minutes by default), or a retry deadline wakes it after a failure.
 
-Each workload started with a fresh database clone. Pass zero includes database connection setup and the first full sweep. The table uses the next 20 passes, alternating zero-pending and active passes, with 10 samples for each median. The baseline varied substantially across passes. For example, individual simulated wakes with zero pending alerts in the one-minute scenario took 183–2,071 ms before the change and 4–13 ms after it. The CSV contains all samples, including pass zero.
+Each workload started with a fresh database clone. Pass zero includes database connection setup and the first full sweep. The table uses the next 20 passes, alternating zero-pending and active passes, with 10 samples for each median. The baseline varied substantially across passes. For example, individual simulated wakes with zero pending alerts in the one-minute scenario took 183–2,071 ms before the change and 4–13 ms after it.
 
 | Test-clock interval and workload | Original sweep | Incremental sweep | Original full pass | Incremental full pass | Full pass speedup |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ Each active pass sends 112 different embeds to each of five channels. All five v
 
 Sharing successful writes across channels reduced the full pass by 27% against the incremental sweep alone. Against the original seven-day sweep, the measured speedup was 3.74×. A 100× pass on this run would have taken 2.67 ms. Each channel still waits for its delivery write or error handling before starting its next message. The worker allows up to eight channels to make progress and up to four simultaneous Discord sends.
 
-Set `DISPATCH_BENCH_SEND_MS=5` to reproduce the delayed-sender runs. This injects five milliseconds per message using a real timer. Live Discord latency and rate limits are outside this benchmark. [Raw per-pass stage timings](burst-profile.csv).
+The delayed-sender runs injected five milliseconds per message using a real timer. Live Discord latency and rate limits are outside this benchmark.
 
 ## Query plans
 
@@ -51,27 +51,4 @@ The candidate was a B-tree on `deliveries(sent_at)`. Each variant ran the 560-se
 | Distinct over 29 days | None | 88.6 ms | 57.9 ms | 97.14 ms | 91.74 ms | — |
 | Distinct over 29 days | B-tree | 92.5 ms | 64.5 ms | 0.44 ms | 48.72 ms | 15.8 MiB |
 
-For the spread fixture, the same 734,700 ledger rows had `sent_at` values 3.4 seconds apart in delivery ID order. Both arms were cloned from the same vacuumed database. Three of four paired burst medians increased with the index. Per-run medians ranged from 80–96 ms without the index and 66–113 ms with it. On this workload the nightly cleanup saved roughly 43–97 ms, while the pooled burst median increased about 4 ms. [Raw burst timings](retention-index-burst.csv).
-
-## Reproduce
-
-From the repository root, point `DISPATCH_BENCH_DATABASE_URL` at an empty disposable PostgreSQL 17 database. Run each scenario on its own clone of the migrated, seeded database. The driver intentionally uses deterministic IDs and checks the committed results.
-
-```sh
-pnpm build
-DATABASE_URL="$DISPATCH_BENCH_DATABASE_URL" pnpm --filter bot db:migrate
-psql "$DISPATCH_BENCH_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f apps/bot/bench/dispatch-seed.sql
-```
-
-With the URL set to a fresh clone, run one of `light`, `burst`, or `expiry`. The last line contains the timing samples as JSON.
-
-```sh
-node apps/bot/bench/dispatch.mjs burst
-```
-
-To compare queue implementations, build the same benchmark checkout with the original AlertQueue source in a separate worktree. Use the same driver, formatter, schema, fixture, and Node version for both builds.
-
-```sh
-psql "$DISPATCH_BENCH_DATABASE_URL" -X -v "lower='2026-06-30 11:45'" -v 'comparison=>' -f apps/bot/bench/expiry-plan.sql
-psql "$DISPATCH_BENCH_DATABASE_URL" -X -v "lower='2026-07-07 11:30'" -v 'comparison=>=' -f apps/bot/bench/expiry-plan.sql
-```
+For the spread fixture, the same 734,700 ledger rows had `sent_at` values 3.4 seconds apart in delivery ID order. Both arms were cloned from the same vacuumed database. Three of four paired burst medians increased with the index. Per-run medians ranged from 80–96 ms without the index and 66–113 ms with it. On this workload the nightly cleanup saved roughly 43–97 ms, while the pooled burst median increased about 4 ms.
