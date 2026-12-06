@@ -16,6 +16,6 @@ export default defineConfig({
     },
     environment: "node",
     globalSetup: ["src/testing/global-setup.ts"],
-    include: ["src/**/*.spec.ts"],
+    include: ["src/**/*.spec.ts", "test/**/*.spec.ts"],
   },
 });
