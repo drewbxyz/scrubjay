@@ -11,6 +11,9 @@
   "author": "",
   "license": "ISC",
   "type": "module",
+  "exports": {
+    "./DiscordGateway": "./dist/DiscordGateway.js"
+  },
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
     "typescript": "^5.9.3"
