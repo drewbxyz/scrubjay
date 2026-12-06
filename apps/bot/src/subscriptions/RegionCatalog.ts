@@ -1,0 +1,81 @@
+import catalog from "./ebird-us-regions.json" with { type: "json" };
+
+const normalize = (text: string) =>
+  text
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+const regions = catalog.states
+  .flatMap((state) => {
+    const abbreviation = state.code.slice("US-".length);
+    return [
+      {
+        label: `${state.name} — all counties`,
+        name: state.name,
+        value: state.code,
+      },
+      ...Object.entries(state.counties).map(([code, name]) => ({
+        label: `${name}, ${abbreviation}`,
+        name,
+        value: code,
+      })),
+    ].map(({ label, name, value }) => ({
+      choice: { name: label, value },
+      normalizedCode: normalize(value),
+      normalizedName: normalize(name),
+      stateCode: state.code,
+      words: normalize(`${label} ${state.name} ${abbreviation} ${value}`).split(
+        " ",
+      ),
+    }));
+  })
+  .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
+
+const labelsByCode = new Map(
+  regions.map(({ choice }) => [choice.value, choice.name]),
+);
+
+const CHOICE_LIMIT = 25;
+
+export function subscriptionRegionLabel(regionCode: string) {
+  const code = regionCode.trim().toUpperCase();
+  return labelsByCode.get(code) ?? code;
+}
+
+export function suggestSubscriptionRegions(
+  input: string,
+  allowsState: (stateCode: string) => boolean,
+) {
+  const query = normalize(input)
+    .replace(/\bcounty\b/g, "")
+    .replace(/ +/g, " ")
+    .trim();
+  if (!query) return [];
+
+  const words = query.split(" ");
+  const exact = [];
+  const prefixes = [];
+  const matches = [];
+  for (const {
+    choice,
+    normalizedCode,
+    normalizedName,
+    stateCode,
+    words: regionWords,
+  } of regions) {
+    if (!allowsState(stateCode)) continue;
+    if (query === normalizedCode || query === normalizedName) {
+      exact.push(choice);
+    } else if (normalizedName.startsWith(query)) {
+      prefixes.push(choice);
+    } else if (
+      words.every((word) => regionWords.some((entry) => entry.startsWith(word)))
+    ) {
+      matches.push(choice);
+    }
+  }
+  return [...exact, ...prefixes, ...matches].slice(0, CHOICE_LIMIT);
+}

@@ -74,6 +74,12 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
     if (path?.startsWith("/api/v10/interactions/") && method === "POST") {
       reply = {};
     }
+    if (
+      path?.startsWith(`/api/v10/webhooks/${applicationId}/`) &&
+      method === "PATCH"
+    ) {
+      reply = {};
+    }
     if (reply === undefined) {
       unexpected.push(`${method} ${path}`);
       response.writeHead(404, { "Content-Type": "application/json" });
@@ -121,6 +127,11 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
       );
     }
     await seedSubscription(db, { channelId, countyCode: "*" });
+    await seedSubscription(db, {
+      channelId: "existing-pa-channel",
+      countyCode: "*",
+      stateCode: "US-PA",
+    });
     await once(server.listen(0, "127.0.0.1"), "listening");
     const address = server.address();
     if (!address || typeof address === "string")
@@ -149,7 +160,9 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
           DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
           DISCORD_BOT_TOKEN: token,
           DISCORD_GATEWAY_URL: gatewayUrl,
+          EBIRD_ALLOWED_STATES: "US-CA, US-NC",
           EBIRD_BASE_URL: fixtureUrl,
+          EBIRD_POLL_CRON: "0 0 29 2 *",
           EBIRD_TOKEN: ebirdToken,
           OTEL_LOGS_EXPORTER: "none",
           OTEL_METRICS_EXPORTER: "none",
@@ -200,6 +213,17 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
             expect.objectContaining({
               default_member_permissions: "8",
               name: "subscription",
+              options: expect.arrayContaining([
+                expect.objectContaining({
+                  name: "add",
+                  options: [
+                    expect.objectContaining({
+                      autocomplete: true,
+                      name: "region",
+                    }),
+                  ],
+                }),
+              ]),
             }),
           ]),
           method: "PUT",
@@ -259,6 +283,122 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
       },
       { timeout: 5_000 },
     );
+
+    const subscriptionInteraction = (
+      type: number,
+      token: string,
+      value: string,
+      permissions = "8",
+    ) =>
+      dispatch(socket, "INTERACTION_CREATE", {
+        application_id: applicationId,
+        channel: { id: channelId, type: 0 },
+        data: {
+          name: "subscription",
+          options: [
+            {
+              name: "add",
+              options: [
+                {
+                  ...(type === 4 ? { focused: true } : {}),
+                  name: "region",
+                  type: 3,
+                  value,
+                },
+              ],
+              type: 1,
+            },
+          ],
+          type: 1,
+        },
+        guild_id: guildId,
+        id: interactionId,
+        member: { permissions },
+        token,
+        type,
+      });
+    const choicesFor = async (token: string) =>
+      vi.waitFor(() => {
+        const callback = received.find(
+          ({ path }) =>
+            path ===
+            `/api/v10/interactions/${interactionId}/${token}/callback?with_response=true`,
+        );
+        expect(callback?.body).toMatchObject({
+          data: { choices: expect.any(Array) },
+          type: 8,
+        });
+        return (
+          callback?.body as {
+            data: { choices: { name: string; value: string }[] };
+          }
+        ).data.choices;
+      });
+
+    subscriptionInteraction(4, "fixture-county", "santa clara ca");
+    const [county] = await choicesFor("fixture-county");
+    expect(county).toEqual({ name: "Santa Clara, CA", value: "US-CA-085" });
+    subscriptionInteraction(4, "fixture-state", "north carolina");
+    const [state] = await choicesFor("fixture-state");
+    expect(state).toEqual({
+      name: "North Carolina — all counties",
+      value: "US-NC",
+    });
+    subscriptionInteraction(4, "fixture-broad", "california");
+    expect(await choicesFor("fixture-broad")).toHaveLength(25);
+    subscriptionInteraction(4, "fixture-outside-allowlist", "allegheny pa");
+    expect(await choicesFor("fixture-outside-allowlist")).toEqual([]);
+    subscriptionInteraction(4, "fixture-denied", "santa clara ca", "0");
+    expect(await choicesFor("fixture-denied")).toEqual([]);
+    expect(received.filter(({ path }) => path?.startsWith("/v2/"))).toEqual([
+      expect.objectContaining({
+        path: "/v2/data/obs/US-CA/recent/notable?back=7&detail=full",
+      }),
+    ]);
+
+    subscriptionInteraction(2, "fixture-add-county", county?.value ?? "");
+    subscriptionInteraction(2, "fixture-add-state", state?.value ?? "");
+    subscriptionInteraction(2, "fixture-add-code", " us-nc-109 ");
+    subscriptionInteraction(2, "fixture-add-blocked", " us-pa-003 ");
+    await vi.waitFor(async () => {
+      for (const [token, content] of [
+        [
+          "fixture-add-code",
+          "Subscribed to eBird observations for Lincoln, NC.",
+        ],
+        [
+          "fixture-add-state",
+          "Subscribed to eBird observations for North Carolina — all counties.",
+        ],
+      ]) {
+        expect(received).toContainEqual({
+          body: expect.objectContaining({ content }),
+          method: "PATCH",
+          path: `/api/v10/webhooks/${applicationId}/${token}/messages/@original`,
+        });
+      }
+      expect(received).toContainEqual({
+        body: expect.objectContaining({
+          content:
+            "Subscriptions in US-PA are disabled on this ScrubJay deployment.",
+        }),
+        method: "PATCH",
+        path: `/api/v10/webhooks/${applicationId}/fixture-add-blocked/messages/@original`,
+      });
+      expect(
+        (
+          await pool.query(
+            "SELECT state_code, county_code FROM channel_ebird_subscriptions WHERE channel_id = $1 AND active ORDER BY state_code, county_code",
+            [channelId],
+          )
+        ).rows,
+      ).toEqual([
+        { county_code: "*", state_code: "US-CA" },
+        { county_code: "US-CA-085", state_code: "US-CA" },
+        { county_code: "*", state_code: "US-NC" },
+        { county_code: "US-NC-109", state_code: "US-NC" },
+      ]);
+    });
 
     const journal = await pool.query(
       "SELECT name FROM drizzle.__drizzle_migrations ORDER BY id",

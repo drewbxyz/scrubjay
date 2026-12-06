@@ -5,6 +5,7 @@ import { Context, Effect, Layer, Metric } from "effect";
 import { Database } from "../db/Database.ts";
 import { channelEBirdSubscriptions } from "../db/schema.ts";
 import { alertOutcomes } from "../dispatch/AlertMetrics.ts";
+import { isAllowedEBirdState } from "../ebird/AllowedStates.ts";
 import { HealthState } from "../health/HealthState.ts";
 import { transformObservations } from "./Observation.ts";
 import { ObservationStore, ObservationStoreLive } from "./ObservationStore.ts";
@@ -23,6 +24,7 @@ const make = Effect.gen(function* () {
   const health = yield* HealthState;
   const client = yield* EBirdClient;
   const store = yield* ObservationStore;
+  const allowsState = yield* isAllowedEBirdState;
 
   const recovering = new Set<string>();
 
@@ -68,10 +70,11 @@ const make = Effect.gen(function* () {
 
   const forRegions = <E>(run: (region: string) => Effect.Effect<void, E>) =>
     Effect.gen(function* () {
-      const sources = yield* db
+      const subscriptions = yield* db
         .selectDistinct({ region: channelEBirdSubscriptions.stateCode })
         .from(channelEBirdSubscriptions)
         .where(eq(channelEBirdSubscriptions.active, true));
+      const sources = subscriptions.filter(({ region }) => allowsState(region));
       yield* health.recordIngestTick(sources.map(({ region }) => region));
       if (sources.length === 0) {
         yield* Effect.logWarning("No eBird sources configured");

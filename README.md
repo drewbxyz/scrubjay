@@ -61,6 +61,8 @@ The Effect bot polls eBird every 15 minutes by default. For one-minute test poll
 
 Changesets releases publish versioned images to `ghcr.io/drewbxyz/scrubjay-discord`. Supply a production `DATABASE_URL`, `DISCORD_TOKEN`, and `EBIRD_TOKEN` through your deployment environment. The database host must be reachable from the container. Leave `EBIRD_BASE_URL` unset to use live eBird.
 
+Set `EBIRD_ALLOWED_STATES` to restrict where Discord admins can add subscriptions and which regions the bot polls. For example, `EBIRD_ALLOWED_STATES=US-CA,US-NC` permits statewide and county subscriptions in California and North Carolina. Existing subscriptions outside the list stay saved and ingest skips them. An unset or empty setting permits all region codes accepted by the bot.
+
 For a cutover from Nest, stop the old bot and start one instance of the new image with the existing production database URL. Its database role needs permission to apply migrations. A migration failure exits startup so you can correct the cause and retry. With the variables exported and `IMAGE` set to the released tag:
 
 ```sh
@@ -85,5 +87,5 @@ The automated database suites need no Discord or eBird credentials. They create 
 
 ## Notes
 
-- Alert subscriptions live in the `channel_ebird_subscriptions` table; add your channels there before expecting dispatches.
+- Use `/subscription add` in a Discord channel to search by U.S. county or state name, or enter an eBird region code. ScrubJay searches a bundled region catalog for suggestions. Ingest polls each allowed state with an active subscription.
 - Formatting and linting: `pnpm format-and-lint`. Build tasks are coordinated by Turbo.
