@@ -18,7 +18,7 @@ ScrubJay is a Discord bot built for the California Birding community, and has si
 
 ## Prerequisites
 
-- Node.js 26.12.1 (see `.nvmrc`) and pnpm 12.
+- pnpm 12. It installs the Node.js version declared in `package.json`.
 - Postgres 17 running locally on `127.0.0.1:5433` (`docker compose up -d postgres`).
 - Discord application with a bot token.
 - For live eBird data, an eBird API token. The local mock accepts the example token.

@@ -29,13 +29,10 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@v3
         with:
-          node-version-file: ".nvmrc"
+          install: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
