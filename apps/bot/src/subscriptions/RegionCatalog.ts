@@ -34,27 +34,28 @@ const regions = catalog.states
   })
   .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
 
-const labelsByCode = new Map(
-  regions.map(({ choice }) => [choice.value, choice.name]),
+type SearchRegion = Omit<(typeof regions)[number], "stateCode">;
+
+const regionsByCode = new Map(
+  regions.map((region) => [region.choice.value, region]),
 );
 
 const CHOICE_LIMIT = 25;
 
 export function subscriptionRegionLabel(regionCode: string) {
   const code = regionCode.trim().toUpperCase();
-  return labelsByCode.get(code) ?? code;
+  return regionsByCode.get(code)?.choice.name ?? code;
 }
 
-export function suggestSubscriptionRegions(
-  input: string,
-  allowsState: (stateCode: string) => boolean,
-) {
-  const query = normalize(input)
+const normalizeQuery = (input: string) =>
+  normalize(input)
     .replace(/\bcounty\b/g, "")
     .replace(/ +/g, " ")
     .trim();
-  if (!query) return [];
 
+function matchingChoices(candidates: SearchRegion[], query: string) {
+  if (!query)
+    return candidates.slice(0, CHOICE_LIMIT).map(({ choice }) => choice);
   const words = query.split(" ");
   const exact = [];
   const prefixes = [];
@@ -63,10 +64,8 @@ export function suggestSubscriptionRegions(
     choice,
     normalizedCode,
     normalizedName,
-    stateCode,
     words: regionWords,
-  } of regions) {
-    if (!allowsState(stateCode)) continue;
+  } of candidates) {
     if (query === normalizedCode || query === normalizedName) {
       exact.push(choice);
     } else if (normalizedName.startsWith(query)) {
@@ -78,4 +77,33 @@ export function suggestSubscriptionRegions(
     }
   }
   return [...exact, ...prefixes, ...matches].slice(0, CHOICE_LIMIT);
+}
+
+export function suggestSubscriptionRegions(
+  input: string,
+  allowsState: (stateCode: string) => boolean,
+) {
+  const query = normalizeQuery(input);
+  if (!query) return [];
+  return matchingChoices(
+    regions.filter(({ stateCode }) => allowsState(stateCode)),
+    query,
+  );
+}
+
+export function suggestRemovalRegions(input: string, regionCodes: string[]) {
+  const candidates = regionCodes
+    .map((code) => {
+      const region = regionsByCode.get(code);
+      if (region) return region;
+      const normalizedCode = normalize(code);
+      return {
+        choice: { name: code, value: code },
+        normalizedCode,
+        normalizedName: normalizedCode,
+        words: normalizedCode.split(" "),
+      };
+    })
+    .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
+  return matchingChoices(candidates, normalizeQuery(input));
 }

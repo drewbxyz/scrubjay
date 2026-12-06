@@ -3,10 +3,12 @@ import { Cause, Clock, Effect, Option } from "effect";
 import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
 import {
   subscriptionRegionLabel,
+  suggestRemovalRegions,
   suggestSubscriptionRegions,
 } from "../subscriptions/RegionCatalog.js";
 import { subscriptionListView } from "../subscriptions/SubscriptionListView.js";
 import {
+  activeSubscriptionRegionCodes,
   InvalidRegionError,
   RegionNotAllowedError,
   subscribe,
@@ -26,7 +28,8 @@ const GENERIC_ERROR = "Something went wrong running that command.";
 const MENTIONS = { parse: [] };
 
 const regionOption = {
-  description: "The region code to subscribe to",
+  autocomplete: true,
+  description: "County or state name, or an eBird region code",
   name: "region",
   required: true,
   type: OPTION.STRING,
@@ -49,17 +52,11 @@ export const commands = [
       {
         description: "Add a ScrubJay subscription to the channel",
         name: "add",
-        options: [
-          {
-            ...regionOption,
-            autocomplete: true,
-            description: "County or state name, or an eBird region code",
-          },
-        ],
+        options: [regionOption],
         type: OPTION.SUB_COMMAND,
       },
       {
-        description: "Remove a ScrubJay subcription from the channel",
+        description: "Remove a ScrubJay subscription from the channel",
         name: "remove",
         options: [regionOption],
         type: OPTION.SUB_COMMAND,
@@ -211,9 +208,9 @@ const handleSlashCommand = (
         return yield* Effect.fail(new InvalidRegionError({ regionCode: "" }));
       }
 
+      const label = subscriptionRegionLabel(region.value);
       if (subcommand.name === "add") {
         const created = yield* subscribe(channelId, region.value);
-        const label = subscriptionRegionLabel(region.value);
         return yield* edit({
           content: created
             ? `Subscribed to eBird observations for ${label}.`
@@ -224,8 +221,8 @@ const handleSlashCommand = (
       const deleted = yield* unsubscribe(channelId, region.value);
       return yield* edit({
         content: deleted
-          ? `Unsubscribed to eBird observations for ${region.value}`
-          : `Channel is not subscribed to eBird observations for ${region.value}`,
+          ? `Unsubscribed from eBird observations for ${label}.`
+          : `This channel has no subscription for ${label}.`,
       });
     }),
   );
@@ -274,7 +271,9 @@ const handleAutocomplete = (
   const { data } = interaction;
   if (data.name !== "subscription") return Effect.void;
   const subcommand = data.options.find(
-    (option) => option.name === "add" && option.type === OPTION.SUB_COMMAND,
+    (option) =>
+      (option.name === "add" || option.name === "remove") &&
+      option.type === OPTION.SUB_COMMAND,
   );
   if (subcommand?.type !== OPTION.SUB_COMMAND) return Effect.void;
   const region = subcommand.options?.find(
@@ -284,10 +283,18 @@ const handleAutocomplete = (
 
   return Effect.gen(function* () {
     const rest = yield* DiscordREST;
-    const allowsState = yield* isAllowedEBirdState;
-    const choices = hasAdministrator(interaction)
-      ? suggestSubscriptionRegions(region.value, allowsState)
-      : [];
+    let choices: { name: string; value: string }[] = [];
+    if (hasAdministrator(interaction)) {
+      if (subcommand.name === "add") {
+        const allowsState = yield* isAllowedEBirdState;
+        choices = suggestSubscriptionRegions(region.value, allowsState);
+      } else if (interaction.channel?.id) {
+        const codes = yield* activeSubscriptionRegionCodes(
+          interaction.channel.id,
+        );
+        choices = suggestRemovalRegions(region.value, codes);
+      }
+    }
     yield* rest.createInteractionResponse(interaction.id, interaction.token, {
       params: { with_response: true },
       payload: {

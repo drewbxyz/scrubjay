@@ -11,7 +11,10 @@ import {
   it,
   vi,
 } from "vitest";
-import { handleInteraction } from "../../src/commands/DiscordCommands.js";
+import {
+  commands,
+  handleInteraction,
+} from "../../src/commands/DiscordCommands.js";
 import { Database, DatabaseLive } from "../../src/db/Database.js";
 import { AlertQueue, AlertQueueLive } from "../../src/dispatch/AlertQueue.js";
 import { handleFilterReaction } from "../../src/filters/FilterReactions.js";
@@ -44,7 +47,10 @@ describe("Effect subscription operations and Discord interactions", () => {
   let db: TestDb;
   let pool: Pool;
 
-  const runDatabase = <A, E>(effect: Effect.Effect<A, E, Database>) =>
+  const runDatabase = <A, E>(
+    effect: Effect.Effect<A, E, Database>,
+    allowedStates?: string,
+  ) =>
     Effect.runPromise(
       effect.pipe(
         Effect.provide(DatabaseLive),
@@ -52,6 +58,7 @@ describe("Effect subscription operations and Discord interactions", () => {
           ConfigProvider.layer(
             ConfigProvider.fromUnknown({
               DATABASE_URL: pool.options.connectionString,
+              EBIRD_ALLOWED_STATES: allowedStates,
             }),
           ),
         ),
@@ -92,7 +99,10 @@ describe("Effect subscription operations and Discord interactions", () => {
     updateOriginalWebhookMessage: edits,
   } as unknown as Context.Service.Shape<typeof DiscordREST>;
 
-  const runInteraction = (interaction: Record<string, unknown>) =>
+  const runInteraction = (
+    interaction: Record<string, unknown>,
+    allowedStates?: string,
+  ) =>
     runDatabase(
       handleInteraction({
         application_id: "application-id",
@@ -105,6 +115,7 @@ describe("Effect subscription operations and Discord interactions", () => {
       } as unknown as Discord.APIInteraction).pipe(
         Effect.provideService(DiscordREST, rest),
       ),
+      allowedStates,
     );
 
   beforeAll(async () => {
@@ -321,6 +332,95 @@ describe("Effect subscription operations and Discord interactions", () => {
     );
     expect(edits).not.toHaveBeenCalled();
     expect((await runDatabase(subscriptionPage(channelId, 0))).total).toBe(1);
+  });
+
+  it("suggests only this channel's active subscriptions for removal", async () => {
+    expect(commands).toContainEqual(
+      expect.objectContaining({
+        name: "subscription",
+        options: expect.arrayContaining([
+          expect.objectContaining({
+            name: "remove",
+            options: [
+              expect.objectContaining({ autocomplete: true, name: "region" }),
+            ],
+          }),
+        ]),
+      }),
+    );
+    await seedSubscription(db, { channelId });
+    await seedSubscription(db, {
+      channelId,
+      countyCode: "*",
+      stateCode: "US-PA",
+    });
+    await seedSubscription(db, {
+      channelId,
+      countyCode: "CA-ON-123",
+      stateCode: "CA-ON",
+    });
+    await seedSubscription(db, {
+      channelId: "another-channel",
+      countyCode: "US-CA-001",
+    });
+    await seedSubscription(db, {
+      active: false,
+      channelId,
+      countyCode: "US-CA-037",
+    });
+
+    const remove = (value: string, focused: boolean, permissions = "8") =>
+      runInteraction(
+        {
+          data: {
+            name: "subscription",
+            options: [
+              {
+                name: "remove",
+                options: [{ focused, name: "region", type: 3, value }],
+                type: 1,
+              },
+            ],
+            type: 1,
+          },
+          member: { permissions },
+          type: focused ? 4 : 2,
+        },
+        "US-CA",
+      );
+    const choices = async (value: string, permissions?: string) => {
+      await remove(value, true, permissions);
+      expect(acknowledgements.mock.lastCall?.[2]).toMatchObject({
+        params: { with_response: true },
+        payload: { type: 8 },
+      });
+      return acknowledgements.mock.lastCall?.[2].payload.data.choices;
+    };
+    const pennsylvania = {
+      name: "Pennsylvania — all counties",
+      value: "US-PA",
+    };
+    expect(await choices("")).toEqual([
+      { name: "CA-ON-123", value: "CA-ON-123" },
+      pennsylvania,
+      { name: "Santa Clara, CA", value: "US-CA-085" },
+    ]);
+    expect(await choices("santa cl")).toEqual([
+      { name: "Santa Clara, CA", value: "US-CA-085" },
+    ]);
+    expect(await choices("pen")).toEqual([pennsylvania]);
+    expect(await choices("")).toHaveLength(3);
+    expect(await choices("", "0")).toEqual([]);
+
+    await remove(pennsylvania.value, false);
+    expect(edits.mock.lastCall?.[2].payload.content).toBe(
+      "Unsubscribed from eBird observations for Pennsylvania — all counties.",
+    );
+    expect(await choices("pen")).toEqual([]);
+    await remove(" ca-on-123 ", false);
+    expect(await choices("")).toEqual([
+      { name: "Santa Clara, CA", value: "US-CA-085" },
+    ]);
   });
 
   it("defers ephemeral commands and component updates, and edits validation errors in place", async () => {
