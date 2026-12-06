@@ -73,6 +73,45 @@ beforeEach(async () => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("only advances each row's last_updated when its stored data changes", async () => {
+  const runtime = makeRuntime();
+  const row = observation("repeat");
+  const stamps = async () =>
+    (
+      await pool.query(`
+    SELECT o.last_updated::text AS observation, l.last_updated::text AS location,
+           o.how_many, l.name
+    FROM observations o JOIN locations l ON l.id = o.location_id
+  `)
+    ).rows[0];
+  const ingest = async () => {
+    fetchEBird.mockResolvedValueOnce(Response.json([row]));
+    await runtime.runPromise(poll);
+    return stamps();
+  };
+  try {
+    await seedSubscription(db);
+    await ingest();
+    // Make a timestamp refresh observable even on a fast database.
+    await pool.query("UPDATE observations SET last_updated = '2000-01-01'");
+    await pool.query("UPDATE locations SET last_updated = '2000-01-01'");
+    const original = await stamps();
+    expect(await ingest()).toEqual(original);
+    row.howMany++;
+    const changed = await ingest();
+    expect(changed.how_many).toBe(row.howMany);
+    expect(changed.observation).not.toBe(original.observation);
+    expect(changed.location).toBe(original.location);
+    row.locName = "Updated hotspot";
+    const renamed = await ingest();
+    expect(renamed.name).toBe(row.locName);
+    expect(renamed.location).not.toBe(original.location);
+    expect(renamed.observation).toBe(changed.observation);
+  } finally {
+    await runtime.dispose();
+  }
+});
+
 it("suppresses the first successful snapshot of a newly subscribed state before waking dispatch", async () => {
   const runtime = makeRuntime();
   let wakeCount = 0;
@@ -155,6 +194,47 @@ it("suppresses the first successful snapshot of a newly subscribed state before 
     ]);
   } finally {
     await restarted.dispose();
+  }
+});
+
+it("only attempts missing eBird deliveries when establishing a regional baseline", async () => {
+  const runtime = makeRuntime();
+  try {
+    await seedSubscription(db, { channelId: "one" });
+    await seedSubscription(db, { channelId: "two" });
+    const known = {
+      alertId: "verfly:known",
+      channelId: "one",
+      kind: "ebird",
+      status: "sent",
+    } as const;
+    const seeded = await db
+      .insert(deliveries)
+      .values([known, { ...known, channelId: "two", kind: "rss" }])
+      .returning();
+    fetchEBird.mockResolvedValueOnce(snapshot("known", "new"));
+    await runtime.runPromise(poll);
+    const rows = await db.select().from(deliveries).orderBy(deliveries.id);
+    expect(
+      rows
+        .slice(2)
+        .map((r) => [r.alertId, r.channelId, r.kind, r.status])
+        .sort(),
+    ).toEqual([
+      ["verfly:known", "two", "ebird", "suppressed"],
+      ["verfly:new", "one", "ebird", "suppressed"],
+      ["verfly:new", "two", "ebird", "suppressed"],
+    ]);
+    expect(rows[0]).toMatchObject(known);
+    // Even an INSERT discarded by ON CONFLICT consumes a sequence value.
+    const {
+      rows: [sequence],
+    } = await pool.query("SELECT last_value FROM deliveries_id_seq");
+    expect(Number(sequence.last_value)).toBe(
+      Math.max(...seeded.map((row) => row.id)) + 3,
+    );
+  } finally {
+    await runtime.dispose();
   }
 });
 

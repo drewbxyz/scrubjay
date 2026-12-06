@@ -2,6 +2,15 @@ import type { Discord } from "dfx";
 
 import type { PendingEBirdAlert } from "./AlertQueue.js";
 
+const reportTime = new Intl.DateTimeFormat("en-US", {
+  day: "numeric",
+  hour: "numeric",
+  hour12: true,
+  minute: "2-digit",
+  month: "numeric",
+  year: "numeric",
+});
+
 type AlertGroup<Alert = PendingEBirdAlert> = [Alert, ...Alert[]];
 
 export type DispatchPlan<Alert = PendingEBirdAlert> = {
@@ -84,17 +93,7 @@ function buildEBirdAlertEmbed(alerts: AlertGroup): Discord.RichEmbed {
 
   return {
     color: confirmed ? 0x2ecc71 : 0xf1c40f,
-    description: `${locationText}\nLatest report: ${stats.latestReport.toLocaleString(
-      "en-US",
-      {
-        day: "numeric",
-        hour: "numeric",
-        hour12: true,
-        minute: "2-digit",
-        month: "numeric",
-        year: "numeric",
-      },
-    )}`,
+    description: `${locationText}\nLatest report: ${reportTime.format(stats.latestReport)}`,
     fields: [{ name: "Details", value: reportText }],
     title: `${alerts[0].comName} - ${alerts[0].county}`,
     url: `https://ebird.org/checklist/${alerts[0].subId}`,

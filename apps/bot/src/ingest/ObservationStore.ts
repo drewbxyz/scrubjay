@@ -1,4 +1,5 @@
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, eq, notExists, or, sql } from "drizzle-orm";
+import type { PgColumn } from "drizzle-orm/pg-core";
 import { Clock, Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.ts";
 import { lockEBirdRegion } from "../db/EBirdRegionLock.ts";
@@ -26,10 +27,50 @@ function chunk<T>(rows: T[], size: number): T[][] {
   return out;
 }
 
-// Read each row's values from PostgreSQL's proposed insert on conflict.
-function excluded(column: { name: string }) {
-  return sql`excluded.${sql.identifier(column.name)}`;
+// Compare exactly the fields that would be overwritten by the upsert.
+function changedFields<K extends string>(
+  table: Record<K, PgColumn>,
+  keys: K[],
+) {
+  const columns = keys.map((key) => table[key]);
+  const entries = keys.map(
+    (key) => [key, sql`excluded.${sql.identifier(table[key].name)}`] as const,
+  );
+  const current = sql.join(columns, sql`, `);
+  const proposed = sql.join(
+    entries.map(([, value]) => value),
+    sql`, `,
+  );
+  return {
+    set: Object.fromEntries(entries),
+    setWhere: sql`row(${current}) is distinct from row(${proposed})`,
+  };
 }
+
+const locationChanges = changedFields(locations, [
+  "county",
+  "countyCode",
+  "isPrivate",
+  "lat",
+  "lng",
+  "name",
+  "state",
+  "stateCode",
+]);
+const observationChanges = changedFields(observations, [
+  "audioCount",
+  "comName",
+  "hasComments",
+  "howMany",
+  "locId",
+  "obsDt",
+  "obsReviewed",
+  "obsValid",
+  "photoCount",
+  "presenceNoted",
+  "sciName",
+  "videoCount",
+]);
 
 const make = Effect.gen(function* () {
   const db = yield* Database;
@@ -88,17 +129,8 @@ const make = Effect.gen(function* () {
               .insert(locations)
               .values(rows)
               .onConflictDoUpdate({
-                set: {
-                  county: excluded(locations.county),
-                  countyCode: excluded(locations.countyCode),
-                  isPrivate: excluded(locations.isPrivate),
-                  lastUpdated,
-                  lat: excluded(locations.lat),
-                  lng: excluded(locations.lng),
-                  name: excluded(locations.name),
-                  state: excluded(locations.state),
-                  stateCode: excluded(locations.stateCode),
-                },
+                set: { ...locationChanges.set, lastUpdated },
+                setWhere: locationChanges.setWhere,
                 target: [locations.id],
               });
           }
@@ -108,21 +140,8 @@ const make = Effect.gen(function* () {
               .insert(observations)
               .values(rows)
               .onConflictDoUpdate({
-                set: {
-                  audioCount: excluded(observations.audioCount),
-                  comName: excluded(observations.comName),
-                  hasComments: excluded(observations.hasComments),
-                  howMany: excluded(observations.howMany),
-                  lastUpdated,
-                  locId: excluded(observations.locId),
-                  obsDt: excluded(observations.obsDt),
-                  obsReviewed: excluded(observations.obsReviewed),
-                  obsValid: excluded(observations.obsValid),
-                  photoCount: excluded(observations.photoCount),
-                  presenceNoted: excluded(observations.presenceNoted),
-                  sciName: excluded(observations.sciName),
-                  videoCount: excluded(observations.videoCount),
-                },
+                set: { ...observationChanges.set, lastUpdated },
+                setWhere: observationChanges.setWhere,
                 target: [observations.speciesCode, observations.subId],
               });
           }
@@ -130,6 +149,7 @@ const make = Effect.gen(function* () {
           const initial = initialized.length > 0;
           if (!initial && !recovering) return 0;
 
+          const alertId = sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`;
           // Publish the initial observations and their suppression together.
           // This also covers observations already stored before a failed bootstrap.
           const { rowCount } = yield* tx
@@ -137,10 +157,7 @@ const make = Effect.gen(function* () {
             .select(
               tx
                 .selectDistinct({
-                  alertId:
-                    sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`.as(
-                      "alert_id",
-                    ),
+                  alertId: alertId.as("alert_id"),
                   channelId: subscriptions.channelId,
                   kind: sql<string>`'ebird'`.as("alert_kind"),
                   status: sql<"suppressed">`'suppressed'`.as("status"),
@@ -163,7 +180,21 @@ const make = Effect.gen(function* () {
                     eq(locations.stateCode, region),
                     // created_at defaults to the transaction timestamp and is preserved on upsert.
                     initial
-                      ? undefined
+                      ? notExists(
+                          tx
+                            .select({ recorded: sql`1` })
+                            .from(deliveries)
+                            .where(
+                              and(
+                                eq(deliveries.kind, "ebird"),
+                                eq(
+                                  deliveries.channelId,
+                                  subscriptions.channelId,
+                                ),
+                                eq(deliveries.alertId, alertId),
+                              ),
+                            ),
+                        )
                       : sql`${observations.createdAt} = CURRENT_TIMESTAMP::timestamp`,
                   ),
                 ),

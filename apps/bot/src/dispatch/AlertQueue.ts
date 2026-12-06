@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNull, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.js";
@@ -7,6 +7,7 @@ import {
   channelEBirdSubscriptions,
   type DeliveryStatus,
   deliveries,
+  expirySweep,
   filteredSpecies,
   locations,
   observations,
@@ -18,6 +19,7 @@ const DELIVERY_BATCH_SIZE = 1_000;
 
 const confirmedObservation = alias(observations, "confirmed_obs");
 const alertIdExpr = sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`;
+// Changes to expiry eligibility must also invalidate the stored sweep window.
 const subscriptionMatch = and(
   eq(channelEBirdSubscriptions.active, true),
   eq(channelEBirdSubscriptions.stateCode, locations.stateCode),
@@ -190,6 +192,19 @@ const make = Effect.gen(function* () {
     before: Date,
     floor: Date,
   ) {
+    const [window] = yield* db
+      .select()
+      .from(expirySweep)
+      .where(eq(expirySweep.singleton, true));
+    // Inserts can rewind the checkpoint to the exact timestamp of a late row.
+    // Recheck that boundary, while preserving the caller's exclusive floor.
+    const resume =
+      window?.coveredFrom &&
+      window.coveredFrom <= floor &&
+      window.coveredThrough &&
+      window.coveredThrough > floor
+        ? window.coveredThrough
+        : undefined;
     const expired = yield* db
       .select({
         alertId: alertIdExpr,
@@ -202,7 +217,9 @@ const make = Effect.gen(function* () {
       .leftJoin(deliveries, deliveryMatch)
       .where(
         and(
-          gt(observations.createdAt, floor),
+          resume
+            ? gte(observations.createdAt, resume)
+            : gt(observations.createdAt, floor),
           lte(observations.createdAt, before),
           unread,
         ),
@@ -225,6 +242,23 @@ const make = Effect.gen(function* () {
           channelId: deliveries.channelId,
         });
       inserted.push(...rows);
+    }
+    // Ledger writes have committed. A concurrent eligibility change makes
+    // this result insufficient to advance the window, even for an empty sweep.
+    if (window) {
+      yield* db
+        .update(expirySweep)
+        .set({
+          coveredFrom: floor,
+          coveredThrough: before,
+          revision: sql`${expirySweep.revision} + 1`,
+        })
+        .where(
+          and(
+            eq(expirySweep.singleton, true),
+            eq(expirySweep.revision, window.revision),
+          ),
+        );
     }
     return inserted;
   });

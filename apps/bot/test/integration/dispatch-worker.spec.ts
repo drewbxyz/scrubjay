@@ -508,6 +508,75 @@ describe("Effect dispatch worker", () => {
     }
   });
 
+  it("records the other channel when one sent outcome is rejected in a shared write", async () => {
+    await seedSubscription(db, { channelId: "healthy" });
+    await seedSubscription(db, { channelId: "rejected" });
+    await seedObservation(db, { createdAt: new Date(NOW) });
+    await db.execute(
+      sql`ALTER TABLE deliveries ADD CONSTRAINT test_reject_channel CHECK (channel_id <> 'rejected')`,
+    );
+    try {
+      await withWorker(
+        () => Effect.void,
+        ({ attempts, completedPass, wake }) =>
+          Effect.gen(function* () {
+            yield* wake;
+            yield* completedPass;
+            expect(yield* Effect.promise(outcomes)).toMatchObject([
+              { channelId: "healthy", status: "sent" },
+            ]);
+            yield* Effect.promise(() =>
+              db.execute(
+                sql`ALTER TABLE deliveries DROP CONSTRAINT test_reject_channel`,
+              ),
+            );
+            yield* TestClock.adjust("1 minute");
+            yield* completedPass;
+            expect(attempts.map((a) => a.channelId).sort()).toEqual([
+              "healthy",
+              "rejected",
+              "rejected",
+            ]);
+            expect(yield* Effect.promise(outcomes)).toHaveLength(2);
+          }),
+      );
+    } finally {
+      await db.execute(
+        sql`ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS test_reject_channel`,
+      );
+    }
+  });
+
+  it("rechecks expiry after waiting for one of four sender slots", async () => {
+    for (let i = 0; i < 5; i++)
+      await seedSubscription(db, { channelId: String(i) });
+    await seedObservation(db, {
+      createdAt: new Date(NOW - 15 * MINUTE_MS + 1),
+    });
+    const release = Deferred.makeUnsafe<void>();
+    const occupied = Deferred.makeUnsafe<void>();
+    let started = 0;
+    await withWorker(
+      () =>
+        Effect.gen(function* () {
+          if (++started === 4) yield* Deferred.succeed(occupied, undefined);
+          yield* Deferred.await(release);
+        }),
+      ({ attempts, completedPass, wake }) =>
+        Effect.gen(function* () {
+          yield* wake;
+          yield* Deferred.await(occupied);
+          yield* TestClock.adjust(1);
+          yield* Deferred.succeed(release, undefined);
+          yield* completedPass;
+          expect(attempts).toHaveLength(4);
+          expect(
+            (yield* Effect.promise(outcomes)).map((row) => row.status).sort(),
+          ).toEqual(["expired", "sent", "sent", "sent", "sent"]);
+        }),
+    );
+  });
+
   it("serializes a slow pass and coalesces ingest wakes into one follow-up", async () => {
     await seedSubscription(db);
     await seedObservation(db, { createdAt: new Date(NOW) });
