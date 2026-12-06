@@ -34,15 +34,15 @@ const regions = catalog.states
   })
   .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
 
-const regionsByCode = new Map(
-  regions.map((region) => [region.choice.value, region]),
+const labelsByCode = new Map(
+  regions.map(({ choice }) => [choice.value, choice.name]),
 );
 
 const CHOICE_LIMIT = 25;
 
 export function subscriptionRegionLabel(regionCode: string) {
   const code = regionCode.trim().toUpperCase();
-  return regionsByCode.get(code)?.choice.name ?? code;
+  return labelsByCode.get(code) ?? code;
 }
 
 export function suggestSubscriptionRegions(
@@ -90,19 +90,21 @@ function matchingChoices(candidates: SearchRegion[], query: string) {
 }
 
 export function suggestRemovalRegions(input: string, regionCodes: string[]) {
-  const candidates = regionCodes
-    .map((code) => {
-      const region = regionsByCode.get(code);
-      if (region) return region;
-      const normalizedCode = normalize(code);
-      return {
-        choice: { name: code, value: code },
-        normalizedCode,
-        normalizedName: normalizedCode,
-        words: normalizedCode.split(" "),
-      };
-    })
-    .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
+  const remainingCodes = new Set(regionCodes);
+  const candidates: SearchRegion[] = [];
+  for (const region of regions) {
+    if (remainingCodes.delete(region.choice.value)) candidates.push(region);
+  }
+  for (const code of remainingCodes) {
+    const normalizedCode = normalize(code);
+    candidates.push({
+      choice: { name: code, value: code },
+      normalizedCode,
+      normalizedName: normalizedCode,
+      words: normalizedCode.split(" "),
+    });
+  }
+  candidates.sort((a, b) => a.choice.name.localeCompare(b.choice.name));
   const query = normalize(input)
     .replace(/\bcounty\b/g, "")
     .replace(/ +/g, " ")
