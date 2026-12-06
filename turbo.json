@@ -69,6 +69,12 @@
     },
     "test": {
       "dependsOn": ["^build"]
+    },
+    "test-api#dev": {
+      "cache": false,
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["TEST_API_PORT"],
+      "persistent": true
     }
   },
   "ui": "tui"

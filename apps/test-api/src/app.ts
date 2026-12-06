@@ -5,9 +5,10 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import { species } from "./data/species.ts";
 import { isValidApiKey } from "./middleware/auth.ts";
 import { createRateLimiter } from "./middleware/rate-limit.ts";
-import { createNotableObservationsHandler } from "./routes/ebird.routes.ts";
+import { makeObservationRoutes } from "./routes/ebird.routes.ts";
 
 export const routerConfig = {
   caseSensitive: false,
@@ -19,16 +20,24 @@ export const routerConfig = {
 };
 
 const notablePath = "/v2/data/obs/:regionCode/recent/notable";
+const taxonomyPath = "/v2/ref/taxonomy/ebird";
+const snapshotPath = "/__test/snapshot/:snapshot";
 
 export const AppLive = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const allowRequest = createRateLimiter();
+    const { recentNotable, selectSnapshot } = yield* makeObservationRoutes;
 
     yield* router.addGlobalMiddleware((handle) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
 
-        if (/^(?:https?:\/\/[^/]+)?\/v2(?:[/#?]|$)/i.test(request.url)) {
+        const pathname = new URL(request.url, "http://localhost").pathname;
+        if (
+          (/^\/v2(?:\/|$)/i.test(pathname) &&
+            pathname.toLowerCase().replace(/\/$/, "") !== taxonomyPath) ||
+          /^\/__test(?:\/|$)/i.test(pathname)
+        ) {
           const apiKey = request.headers["x-ebirdapitoken"];
           if (!apiKey || !isValidApiKey(apiKey)) {
             return HttpServerResponse.jsonUnsafe(
@@ -91,18 +100,33 @@ export const AppLive = HttpRouter.use((router) =>
       "GET",
       "/",
       HttpServerResponse.jsonUnsafe({
-        endpoints: ["GET /v2/data/obs/{regionCode}/recent/notable"],
+        endpoints: [
+          "GET /v2/data/obs/{regionCode}/recent/notable",
+          "GET /v2/ref/taxonomy/ebird",
+        ],
         message: "Mock API Server for Development",
         version: "2.0",
       }),
     );
-    yield* router.add("GET", notablePath, createNotableObservationsHandler());
+    yield* router.add("GET", notablePath, recentNotable);
+    yield* router.add(
+      "GET",
+      taxonomyPath,
+      HttpServerResponse.jsonUnsafe(
+        Object.entries(species).map(([speciesCode, taxon]) => ({
+          ...taxon,
+          category: "species",
+          speciesCode,
+        })),
+      ),
+    );
+    yield* router.add("POST", snapshotPath, selectSnapshot);
 
     const optionsResponse = HttpServerResponse.text("GET,HEAD", {
       contentType: "text/html; charset=utf-8",
       headers: { allow: "GET,HEAD" },
     });
-    for (const path of ["/", "/health", notablePath] as const) {
+    for (const path of ["/", "/health", notablePath, taxonomyPath] as const) {
       yield* router.add("OPTIONS", path, optionsResponse);
     }
   }),

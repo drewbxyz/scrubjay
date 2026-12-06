@@ -1,52 +1,45 @@
 # Mock eBird API
 
-An Effect HTTP server that mocks the eBird API v2 endpoint ScrubJay consumes
-for local development without a real eBird token.
+The local Effect server provides synthetic eBird v2 responses for ScrubJay. It
+uses the same HTTP paths and token header as the bot's eBird client.
+
+Start it with `pnpm --filter test-api dev`. The default port is 8080. Set
+`TEST_API_PORT` to override it.
 
 ## Endpoints
 
-- `GET /v2/data/obs/{regionCode}/recent/notable` - Notable observations in a region
-- `GET /` - API information
-- `GET /health` - Health check
+- `GET /v2/data/obs/{regionCode}/recent/notable` serves California observations
+  by country (`US`), state (`US-CA`), county, or fixture location ID. It requires
+  `X-eBirdApiToken` with `test-api-key` or `dev-key-123`.
+- `GET /v2/ref/taxonomy/ebird?fmt=json` returns a small public taxonomy fixture.
+- `GET /health` checks that the server is running.
 
-### Query parameters
+The observation route supports `back` (1–30 days, default 14), `detail`
+(`simple` by default or `full`), `maxResults` (1–10,000), `hotspot`, and
+`includeProvisional` (both default to false). The bot requests
+`back=7&detail=full`. Dates are relative to server startup and age out of the
+requested window. Repeated reads return the same rows while the snapshot and
+window stay the same.
 
-- `maxResults` (default: 50, max: 10000) - Maximum number of results to return
-- `includeProvisional` (default: false) - Include unconfirmed observations
-- `hotspot` (default: false) - Only include hotspot observations
-- `back` (default: 7) - How many days back to generate observations for
+## Test checklist updates
 
-## Authentication
+The server starts with `baseline`. Let the bot finish bootstrap, then select
+`updated` before the next poll.
 
-The `/v2/*` routes require an `x-ebirdapitoken` header with one of the dev keys:
+```sh
+curl -H 'X-eBirdApiToken: test-api-key' \
+  'http://localhost:8080/v2/data/obs/US-CA/recent/notable?back=7&detail=full'
 
-- `test-api-key`
-- `dev-key-123`
-
-Rate limiting matches eBird: 10,000 requests per key per 24h window, 429 when
-exceeded.
-
-## Usage
-
-```bash
-pnpm --filter test-api dev   # starts on http://localhost:8080
-
-curl -H "x-ebirdapitoken: test-api-key" \
-  "http://localhost:8080/v2/data/obs/US-CA/recent/notable?back=7&detail=full"
+curl -X POST -H 'X-eBirdApiToken: test-api-key' \
+  'http://localhost:8080/__test/snapshot/updated'
 ```
 
-Responses match the eBird API v2 observation shape (see `EBirdObservation` in `@scrubjay/ebird`). Observations are generated randomly from the data
-in `src/data/` (50+ species, California counties, 5 hotspot locations) and kept
-in memory per region, so repeated calls within the `back` window return a mix of
-previously served and fresh observations.
+| Snapshot | What the bot sees |
+| --- | --- |
+| `baseline` | Two photo rows, one audio row, and one video row for the same species and checklist. Other rows cover a second species on that checklist, the same species on another checklist, and a presence-only report. An unreviewed report is available with `includeProvisional=true`. |
+| `updated` | The baseline plus a third photo on the original checklist and a new checklist with a video. Only the new checklist should produce an alert after bootstrap. |
+| `malformed` | The updated snapshot plus an evidence row with an invalid observation date. Ingest should skip that row and keep the valid media counts. |
 
-## Project Structure
-
-```
-src/
-├── app.ts          # Effect HTTP routes and request middleware
-├── data/           # Static data (species, regions, hotspots)
-├── middleware/     # API token verification and rate limiting
-├── routes/         # The notable-observations route
-└── index.ts        # Application entry point
-```
+Use the same POST endpoint with `baseline` to reset the fixture. ScrubJay
+tracks delivered alerts in Postgres, so resetting the fixture alone won't
+resend a previously recorded alert.

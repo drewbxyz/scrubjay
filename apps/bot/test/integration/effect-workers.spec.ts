@@ -172,7 +172,7 @@ describe("Effect worker startup", () => {
     );
   });
 
-  it("stores decoded observations from the Effect fixture API", async () => {
+  it("ingests checklist media, replays snapshots, and alerts for a new checklist", async () => {
     const fixture = HttpRouter.serve(AppLive, {
       disableLogger: true,
       routerConfig,
@@ -188,23 +188,102 @@ describe("Effect worker startup", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const { address } = yield* HttpServer.HttpServer;
-        yield* Effect.service(Workers).pipe(
-          Effect.provide(workerLayer(HttpServer.formatAddress(address))),
-        );
+        const fixtureUrl = HttpServer.formatAddress(address);
+        const readRows = () =>
+          db
+            .select()
+            .from(observations)
+            .orderBy(observations.subId, observations.speciesCode);
+        const selectSnapshot = (snapshot: string) =>
+          Effect.promise(async () => {
+            const response = await fetch(
+              `${fixtureUrl}/__test/snapshot/${snapshot}`,
+              {
+                headers: { "X-eBirdApiToken": "test-api-key" },
+                method: "POST",
+              },
+            );
+            expect(response.status).toBe(200);
+            await response.text();
+          });
+        yield* Effect.gen(function* () {
+          const workers = yield* Workers;
+          const baseline = yield* Effect.promise(readRows);
+          const noMedia = { audioCount: 0, photoCount: 0, videoCount: 0 };
+          expect(baseline).toEqual([
+            expect.objectContaining({
+              audioCount: 1,
+              howMany: 1,
+              photoCount: 2,
+              presenceNoted: true,
+              speciesCode: "rettro",
+              subId: "S100000001",
+              videoCount: 1,
+            }),
+            expect.objectContaining({
+              ...noMedia,
+              speciesCode: "snoowl1",
+              subId: "S100000001",
+            }),
+            expect.objectContaining({
+              ...noMedia,
+              speciesCode: "rettro",
+              subId: "S100000002",
+            }),
+            expect.objectContaining({
+              ...noMedia,
+              howMany: 0,
+              presenceNoted: true,
+              speciesCode: "grgowl",
+              subId: "S100000003",
+            }),
+          ]);
+          const ledger = yield* Effect.promise(() =>
+            db.select().from(deliveries),
+          );
+          expect(ledger).toHaveLength(baseline.length);
+          expect(ledger.every(({ status }) => status === "suppressed")).toBe(
+            true,
+          );
+          expect(send).not.toHaveBeenCalled();
+
+          yield* workers.ingest;
+          expect(yield* Effect.promise(readRows)).toEqual(baseline);
+
+          yield* selectSnapshot("updated");
+          yield* workers.ingest;
+          const updated = yield* Effect.promise(readRows);
+          expect(updated).toHaveLength(baseline.length + 1);
+          expect(updated[0]).toMatchObject({
+            audioCount: 1,
+            photoCount: 3,
+            videoCount: 1,
+          });
+          expect(updated.at(-1)).toMatchObject({
+            ...noMedia,
+            speciesCode: "layalb",
+            subId: "S100000005",
+            videoCount: 1,
+          });
+
+          yield* selectSnapshot("malformed");
+          yield* workers.ingest;
+          expect(yield* Effect.promise(readRows)).toEqual(updated);
+          yield* Effect.promise(() =>
+            vi.waitFor(async () => {
+              const outcomes = await db.select().from(deliveries);
+              expect(outcomes).toHaveLength(baseline.length + 1);
+              expect(
+                outcomes.filter(({ status }) => status === "sent"),
+              ).toEqual([
+                expect.objectContaining({ alertId: "layalb:S100000005" }),
+              ]);
+              expect(send).toHaveBeenCalledTimes(1);
+            }),
+          );
+        }).pipe(Effect.provide(workerLayer(fixtureUrl, "0 0 1 1 *")));
       }).pipe(Effect.provide(fixture)),
     );
-
-    const rows = await db.select().from(observations);
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows[0]).toMatchObject({
-      comName: expect.any(String),
-      obsDt: expect.any(Date),
-      speciesCode: expect.any(String),
-    });
-    const ledger = await db.select().from(deliveries);
-    expect(ledger).toHaveLength(rows.length);
-    expect(ledger.every(({ status }) => status === "suppressed")).toBe(true);
-    expect(send).not.toHaveBeenCalled();
   });
 
   it("dispatches at the next minute when EBIRD_POLL_CRON is overridden", async () => {

@@ -55,7 +55,7 @@ Startup applies pending migrations to the database at `DATABASE_URL` before conn
 
 The bot serves `GET /health` and manages channel subscriptions and filters through Discord. Optional telemetry export is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
 
-The Effect bot polls eBird every 15 minutes by default. For one-minute test polls, set `EBIRD_POLL_CRON="* * * * *"` in `apps/bot/.env` and restart the bot. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
+The Effect bot polls eBird every 15 minutes by default. For one-minute test polls, set `EBIRD_POLL_CRON="* * * * *"` in `apps/bot/.env` and restart the bot. After bootstrap, select the updated [mock eBird snapshot](apps/test-api/README.md#test-checklist-updates) to add a new checklist before the next poll. Each successful regional poll wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
 
 ## Deploying the Effect bot
 
