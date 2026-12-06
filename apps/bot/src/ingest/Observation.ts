@@ -1,4 +1,4 @@
-import type { EBirdObservation } from "./EBird.ts";
+import type { EBirdObservation } from "@scrubjay/ebird";
 
 // eBird can report separate evidence rows for one species on one checklist.
 export function transformObservations(raw: readonly EBirdObservation[]) {

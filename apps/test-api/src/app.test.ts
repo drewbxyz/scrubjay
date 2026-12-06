@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { Clock, Context, Effect } from "effect";
+import { EBirdObservation } from "@scrubjay/ebird";
+import { Clock, Context, Effect, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { AppLive, routerConfig } from "./app.ts";
 import { hotspots } from "./data/hotspots.ts";
-import type { eBirdObservation } from "./routes/ebird.routes.ts";
 
 const notablePath = "/v2/data/obs/US-CA/recent/notable";
 
@@ -81,7 +81,9 @@ test("limits fixture results and reuses observations generated in the back windo
       "test-api-key",
     );
     assert.equal(response.status, 200);
-    return (await response.json()) as eBirdObservation[];
+    return Schema.decodeUnknownSync(Schema.Array(EBirdObservation))(
+      await response.json(),
+    );
   };
 
   const first = await readObservations(2);

@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "declaration": true,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "extends": "@scrubjay/typescript-config/base.json",
+  "include": ["src/**/*"]
+}

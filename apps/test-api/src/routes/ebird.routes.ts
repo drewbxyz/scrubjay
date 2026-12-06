@@ -1,3 +1,4 @@
+import type { EBirdObservation } from "@scrubjay/ebird";
 import { Effect } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import moment from "moment-timezone";
@@ -5,38 +6,7 @@ import { hotspots } from "../data/hotspots.ts";
 import { regions } from "../data/regions.ts";
 import { species } from "../data/species.ts";
 
-export interface eBirdObservation {
-  speciesCode: string;
-  comName: string;
-  sciName: string;
-  locId: string;
-  locName: string;
-  obsDt: string;
-  howMany: number;
-  lat: number;
-  lng: number;
-  obsValid: boolean;
-  obsReviewed: boolean;
-  locationPrivate: boolean;
-  subId: string;
-  countryCode: string;
-  countryName: string;
-  subnational1Code: string;
-  subnational1Name: string;
-  subnational2Code: string;
-  subnational2Name: string;
-  firstName: string;
-  lastName: string;
-  userDisplayName: string;
-  obsId: string;
-  checklistId: string;
-  presenceNoted: boolean;
-  hasRichMedia: boolean;
-  hasComments: boolean;
-  evidence: "P" | "A" | "V" | null;
-  exoticsCategory: string | null;
-  isChecklistReviewed: boolean;
-}
+type ObservationPayload = typeof EBirdObservation.Encoded;
 
 type Location = {
   locId: string;
@@ -50,7 +20,7 @@ function generateRandomObservation(
   locationPool: Location[],
   hotspot: Location | undefined,
   daysBack: number,
-): eBirdObservation {
+): ObservationPayload {
   const region = regions[regionCode];
   const randomSpecies = species[Math.floor(Math.random() * species.length)];
   const randomSubregion = Object.keys(region.counties)[
@@ -94,7 +64,7 @@ function generateRandomObservation(
     countryCode: "US",
     countryName: "United States",
     evidence:
-      Math.random() > 0.9
+      Math.random() > 0.5
         ? (["P", "A", "V"][Math.floor(Math.random() * 3)] as "P" | "A" | "V")
         : null,
     exoticsCategory: null,
@@ -111,7 +81,7 @@ function generateRandomObservation(
     locName: hotspotData.locName,
     obsDt,
     obsId: crypto.randomUUID(),
-    obsReviewed: Math.random() > 0.3,
+    obsReviewed: true,
     obsValid: true,
     presenceNoted: true,
     sciName: randomSpecies.sciName,
@@ -131,7 +101,7 @@ function isKnownRegion(regionCode: string): regionCode is keyof typeof regions {
 }
 
 export function createNotableObservationsHandler() {
-  const notableObservations = new Map<string, eBirdObservation[]>();
+  const notableObservations = new Map<string, ObservationPayload[]>();
   const locationPools = new Map<string, Location[]>(
     Object.entries(hotspots).map(([regionCode, locations]) => [
       regionCode,
@@ -175,7 +145,7 @@ export function createNotableObservationsHandler() {
       (obs) => moment(obs.obsDt).isAfter(cutoffDate),
     );
 
-    const newNotableObservations: eBirdObservation[] = [];
+    const newNotableObservations: ObservationPayload[] = [];
 
     // Generate more observations (up to 10, or maxResultsNum if less)
     const numToGenerate = Math.min(maxResultsNum, 10);
@@ -190,12 +160,6 @@ export function createNotableObservationsHandler() {
         hotspotData,
         daysBack,
       );
-      obs.obsReviewed = true;
-      obs.evidence =
-        Math.random() > 0.5
-          ? (["P", "A", "V"][Math.floor(Math.random() * 3)] as "P" | "A" | "V")
-          : null;
-
       if (includeProv || obs.obsReviewed) {
         newNotableObservations.push(obs);
       }

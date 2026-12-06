@@ -4,6 +4,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "^4.2.0",
     "@scrubjay/discord": "workspace:*",
+    "@scrubjay/ebird": "workspace:*",
     "@scrubjay/shared": "workspace:*",
     "dfx": "catalog:",
     "drizzle-orm": "1.0.0-rc.6",

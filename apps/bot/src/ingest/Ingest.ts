@@ -1,10 +1,11 @@
+import type { EBirdObservation } from "@scrubjay/ebird";
 import { eq } from "drizzle-orm";
 import { Context, Effect, Layer, Metric } from "effect";
 import { Database } from "../db/Database.ts";
 import { channelEBirdSubscriptions } from "../db/schema.ts";
 import { alertOutcomes } from "../dispatch/AlertMetrics.ts";
 import { HealthState } from "../health/HealthState.ts";
-import { type EBirdObservation, makeFetcher } from "./EBird.ts";
+import { makeFetcher } from "./EBird.ts";
 import { transformObservations } from "./Observation.ts";
 import { ObservationStore, ObservationStoreLive } from "./ObservationStore.ts";
 

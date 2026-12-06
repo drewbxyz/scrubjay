@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "@effect/platform-node": "catalog:",
+    "@scrubjay/ebird": "workspace:*",
     "effect": "catalog:",
     "moment-timezone": "^0.5.48"
   },
