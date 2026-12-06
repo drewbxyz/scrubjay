@@ -221,6 +221,9 @@ importers:
       '@scrubjay/discord':
         specifier: workspace:*
         version: link:../../packages/discord
+      '@scrubjay/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       dfx:
         specifier: 'catalog:'
         version: 1.1.2(effect@4.2.0)
@@ -429,6 +432,19 @@ importers:
       dfx:
         specifier: 'catalog:'
         version: 1.1.2(effect@4.2.0)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.0
+    devDependencies:
+      '@scrubjay/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  packages/shared:
+    dependencies:
       effect:
         specifier: 'catalog:'
         version: 4.2.0
