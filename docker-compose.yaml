@@ -2,7 +2,7 @@ services:
   postgres:
     image: postgres:17
     ports:
-      - 5432:5432
+      - "127.0.0.1:5433:5432"
     environment:
       - POSTGRES_USER=scrubjay
       - POSTGRES_PASSWORD=scrubjay
@@ -10,10 +10,10 @@ services:
     networks:
       - scrubjay
     volumes:
-      - scrubjay-db:/var/lib/postgresql/data
+      - scrubjay-bot-db:/var/lib/postgresql/data
 
 networks:
   scrubjay:
 
 volumes:
-  scrubjay-db:
+  scrubjay-bot-db:

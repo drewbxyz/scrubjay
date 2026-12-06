@@ -1,6 +1,6 @@
 # ScrubJay Discord Bot
 
-ScrubJay is a NestJS-powered Discord bot built for the California Birding community, and has since expanded to North Carolina. It polls eBird for notable observations, stores them in Postgres, and posts grouped alerts to Discord channels so birders can act fast without noisy duplicates.
+ScrubJay is a Discord bot built for the California Birding community, and has since expanded to North Carolina. It polls eBird for notable observations, stores them in Postgres, and posts grouped alerts to Discord channels so birders can act fast without noisy duplicates.
 
 ## Overview
 
@@ -20,48 +20,40 @@ ScrubJay is a NestJS-powered Discord bot built for the California Birding commun
 ## Prerequisites
 
 - Node.js 26.12.1 (see `.nvmrc`) and pnpm 12.
-- Postgres 17 running locally (`docker compose up -d postgres`).
+- Postgres 17 running locally on `127.0.0.1:5433` (`docker compose up -d postgres`).
 - Discord application with a bot token.
-- eBird API token. Point the bot at `apps/test-api` if you want to avoid the live API.
+- For live eBird data, an eBird API token. The local mock accepts the example token.
 
-## Configuration
+## Running the Effect bot locally
 
-Create an `.env` in the repo root:
+From the repository root:
 
-```env
-DATABASE_URL=postgres://scrubjay:scrubjay@localhost:5432/scrubjay
-DISCORD_TOKEN=your_discord_bot_token
-EBIRD_TOKEN=your_ebird_token
-# Optional
-EBIRD_BASE_URL=http://localhost:8080/        # use the mock API
-DEVELOPMENT_GUILD_ID=your_dev_guild_id       # limit commands to a dev server
-PORT=3000
+```sh
+pnpm install
+docker compose up -d postgres
+cp apps/bot/.env.example apps/bot/.env
 ```
 
-The Nest bot runs its existing migrations on startup using `apps/scrubjay-discord/src/drizzle`.
+Set a development bot token in `apps/bot/.env`. Set `DEVELOPMENT_GUILD_ID` to register slash commands in your test server. Without it, commands are registered globally for that Discord application. The example points to the local mock eBird server. Start it in a second terminal with `pnpm --filter test-api dev`.
+
+```sh
+pnpm --filter bot db:migrate
+pnpm start --filter bot
+```
+
+`pnpm start` also starts the Effect bot. Turbo builds the bot and its dependencies first. The bot and migration command both read `apps/bot/.env`. Exported settings override the file. The health endpoint is `GET /health` on port 3000 by default.
+
+The bot ingests and suppresses historical alerts before starting dispatch. To use live eBird data, remove `EBIRD_BASE_URL` and set `EBIRD_TOKEN` to your eBird token.
 
 ### Effect bot migrations
 
-The Effect bot uses the schema in `apps/bot/src/db/schema.ts` and the converted migration history in `apps/bot/drizzle`. Generate future Effect bot migrations from that schema.
+The Effect bot uses the schema in `apps/bot/src/db/schema.ts` and the migration history in `apps/bot/drizzle`. Run `pnpm --filter bot db:generate` after schema changes and `pnpm --filter bot db:check` to check migration history.
 
-- `pnpm --filter bot db:generate` generates a migration for schema changes.
-- `pnpm --filter bot db:check` checks the migration history and schema.
-- `pnpm --filter bot db:migrate` applies pending migrations using `DATABASE_URL` from the shell environment.
+Point `DATABASE_URL` at the Effect bot’s own database. For local development, the example uses the Postgres service from Docker Compose.
 
-Use a disposable database for Effect bot development. At cutover, back up the database before running the Effect bot migration command. It upgrades the existing Drizzle history in place and applies any pending migrations. Use the Effect bot migrator for that database going forward.
+The legacy Nest bot can be started separately with `pnpm --filter scrubjay-discord dev`. Both bots serve `GET /health` and manage channel subscriptions and filters through Discord. Optional telemetry export is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
 
-## Running locally
-
-1. Install dependencies: `pnpm install`
-2. Start Postgres: `docker compose up -d postgres`
-3. Start the bot: `pnpm --filter scrubjay-discord dev`
-4. Optional: run the mock API at `localhost:8080` with `pnpm --filter test-api dev`
-
-The Nest jobs ingest eBird data every 15 minutes and dispatch grouped alerts every minute; a daily retention job (04:17) prunes aged observations and delivery records. Bootstrap logic runs on startup to backfill observations without sending Discord messages. A `/health` HTTP endpoint (on `PORT`) reports DB connectivity plus ingest/dispatch freshness. Optional OpenTelemetry export (traces, metrics, structured logs over OTLP) is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
-
-Both bots serve a public health check at `GET /health`. Channel subscriptions and filters are managed through Discord.
-
-The Effect bot also polls eBird every 15 minutes. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
+The Effect bot polls eBird every 15 minutes. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
 
 ## Notes
 

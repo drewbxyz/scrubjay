@@ -52,8 +52,8 @@ requests are not traced.
 |---|---|---|
 | `scrubjay.command.duration` (ms) | histogram | interaction latency, by `command` + `status` |
 | `scrubjay.command.errors` | counter | handler failures, by `command` |
-| `scrubjay.job.duration` (ms) | histogram | cron run duration, by `job` + `status` |
-| `scrubjay.job.runs` | counter | cron outcomes, by `job` + `status` |
+| `scrubjay.job.duration` (ms) | histogram | job run duration by `job_name` (legacy Nest also includes `status`) |
+| `scrubjay.job.runs` | counter | job runs by `job_name` and `status` |
 | `scrubjay.dispatch.queue.depth` | gauge | pending alerts per dispatch tick; rising = falling behind |
 | `scrubjay.discord.gateway.reconnects` | counter | gateway instability, by `event` |
 | `db.client.connection.count` | gauge | pg pool connections, by `state` (`used`/`idle`) |

@@ -17,8 +17,22 @@
       "cache": false,
       "persistent": true
     },
-    "start": {
-      "cache": false
+    "bot#start": {
+      "dependsOn": ["build"],
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DISCORD_TOKEN",
+        "DISCORD_BOT_TOKEN",
+        "DEVELOPMENT_GUILD_ID",
+        "EBIRD_*",
+        "FILTER_REACTION_THRESHOLD",
+        "PORT",
+        "LOG_LEVEL",
+        "DEBUG",
+        "OTEL_*"
+      ]
     },
     "test": {
       "cache": false,

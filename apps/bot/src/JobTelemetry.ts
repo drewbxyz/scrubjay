@@ -1,4 +1,4 @@
-import { Clock, Effect, Metric } from "effect";
+import { Duration, Effect, Exit, Metric } from "effect";
 
 const duration = Metric.histogram("scrubjay.job.duration", {
   attributes: { unit: "ms" },
@@ -11,22 +11,19 @@ const runs = Metric.counter("scrubjay.job.runs", {
 
 export const withJobTelemetry = (job: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.gen(function* () {
-      const started = yield* Clock.currentTimeNanos;
-      return yield* effect.pipe(
-        Effect.onExit((exit) =>
-          Effect.gen(function* () {
-            const finished = yield* Clock.currentTimeNanos;
-            const attributes = {
-              job_name: job,
-              status: exit._tag === "Success" ? "ok" : "error",
-            };
-            yield* Metric.update(
-              Metric.withAttributes(duration, attributes),
-              Number(finished - started) / 1_000_000,
-            );
-            yield* Metric.update(Metric.withAttributes(runs, attributes), 1);
+    effect.pipe(
+      Effect.trackDuration(
+        Metric.withAttributes(duration, { job_name: job }),
+        Duration.toMillis,
+      ),
+      Effect.onExit((exit) =>
+        Metric.update(
+          Metric.withAttributes(runs, {
+            job_name: job,
+            status: Exit.isSuccess(exit) ? "ok" : "error",
           }),
+          1,
         ),
-      );
-    }).pipe(Effect.withSpan(`job ${job}`));
+      ),
+      Effect.withSpan(`job ${job}`),
+    );
