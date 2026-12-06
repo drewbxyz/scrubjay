@@ -369,11 +369,11 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
       for (const [token, content] of [
         [
           "fixture-add-code",
-          "Subscribed to eBird observations for Lincoln, NC.",
+          "Subscribed to eBird observations for Lincoln, NC (US-NC-109).",
         ],
         [
           "fixture-add-state",
-          "Subscribed to eBird observations for North Carolina — all counties.",
+          "Subscribed to eBird observations for North Carolina — all counties (US-NC).",
         ],
       ]) {
         expect(received).toContainEqual({

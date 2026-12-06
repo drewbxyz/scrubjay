@@ -78,7 +78,10 @@ export function suggestSubscriptionRegions(
   );
 }
 
-type SearchRegion = Omit<(typeof regions)[number], "stateCode">;
+type SearchRegion = Pick<
+  (typeof regions)[number],
+  "choice" | "normalizedCode" | "normalizedName" | "words"
+>;
 
 function matchingChoices(candidates: SearchRegion[], query: string) {
   if (!query)
