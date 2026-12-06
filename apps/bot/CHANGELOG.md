@@ -1,5 +1,24 @@
 # bot
 
+## 0.4.1
+
+### Patch Changes
+
+- 7be3f71: Skip alerts that reach the 15-minute age limit without writing an expired delivery. Remove the historical expiry scan from dispatch.
+
+  Batch successful delivery records across channels and release Discord send slots while PostgreSQL commits the outcomes.
+
+- 9e49056: Show the eBird region code in parentheses after the region name in subscription confirmations.
+- 703eecb: Show up to 25 eligible statewide suggestions before an admin types into the region field of `/subscription add`.
+- e49d164: Add channel filter management in Discord with eBird species-code filtering and locally cached taxonomy autocomplete, including reportable subspecies and subspecies groups. Migrate existing name filters when the species code can be determined and discard confirmed outdated names.
+- 9995c8f: Autocomplete county names, state names, and eBird region codes in `/subscription remove`. Suggestions come from the current channel's active subscriptions, including regions outside the deployment's polling allowlist.
+- 7483975: Group `/subscription list` entries by state and show county names, clearer page ranges, and readable labels in the removal menu.
+- 913bd87: Autocomplete U.S. county and state names in `/subscription add` from a bundled eBird region catalog. Manual region codes still work, and confirmations show the region name when it is in the catalog.
+
+  Deployments can set `EBIRD_ALLOWED_STATES` to restrict subscription suggestions, new subscriptions, and eBird polling to specific states or provinces.
+
+- 7be3f71: Preserve observation and location last-updated timestamps when a poll returns identical values.
+
 ## 0.4.0
 
 ### Minor Changes
