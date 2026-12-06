@@ -1,5 +1,10 @@
 import catalog from "./ebird-us-regions.json" with { type: "json" };
 
+const statewideLabel = (name: string) => `${name} — all counties`;
+const statewideChoices = catalog.states
+  .map(({ name, code }) => ({ name: statewideLabel(name), value: code }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 const normalize = (text: string) =>
   text
     .normalize("NFKD")
@@ -13,7 +18,7 @@ const regions = catalog.states
     const abbreviation = state.code.slice("US-".length);
     return [
       {
-        label: `${state.name} — all counties`,
+        label: statewideLabel(state.name),
         name: state.name,
         value: state.code,
       },
@@ -37,10 +42,6 @@ const regions = catalog.states
 const labelsByCode = new Map(
   regions.map(({ choice }) => [choice.value, choice.name]),
 );
-
-const statewideChoices = regions
-  .filter(({ choice, stateCode }) => choice.value === stateCode)
-  .map(({ choice }) => choice);
 
 const CHOICE_LIMIT = 25;
 
