@@ -348,7 +348,8 @@ describe("Effect worker startup", () => {
             vi.waitFor(async () => {
               const pendingWrite = await pool.query(
                 `SELECT 1 FROM pg_locks
-                 WHERE relation = 'deliveries'::regclass
+                 WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                 AND relation = 'deliveries'::regclass
                  AND mode = 'RowExclusiveLock' AND NOT granted`,
               );
               expect(pendingWrite.rowCount).toBe(1);
