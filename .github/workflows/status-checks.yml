@@ -44,8 +44,14 @@ jobs:
       - name: Test
         run: pnpm run test
 
+      - name: Run bot integration tests
+        run: pnpm test:integration
+
+      - name: Run bot end-to-end tests
+        run: pnpm test:e2e
+
   docker-smoke:
-    name: Docker Smoke
+    name: Bot Docker Smoke
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -54,32 +60,52 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build scrubjay-discord image
+      - name: Build bot image
         uses: docker/build-push-action@v5
         with:
           context: .
-          file: ./apps/scrubjay-discord/Dockerfile
+          file: ./apps/bot/Dockerfile
           push: false
           load: true
-          tags: scrubjay-discord:smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          tags: bot:smoke
+          cache-from: type=gha,scope=bot
+          cache-to: type=gha,mode=max,scope=bot
 
-      # Boot should reach the deliberately absent database after loading all
-      # runtime dependencies from the deployed image.
+      # Confirm that the packaged entrypoint loads its runtime dependencies
+      # and reaches an intentionally absent service on loopback.
       - name: Smoke-test image
+        env:
+          IMAGE: bot:smoke
         run: |
-          output=$(timeout 60 docker run --rm \
+          output=$(timeout 60 docker run --rm --network none \
             -e DATABASE_URL=postgres://stub:stub@127.0.0.1:5432/stub \
             -e DISCORD_TOKEN=stub \
+            -e DISCORD_API_BASE_URL=http://127.0.0.1:9999/api/v10 \
             -e EBIRD_TOKEN=stub \
-            scrubjay-discord:smoke 2>&1 || true)
+            "$IMAGE" 2>&1 || true)
           echo "$output"
           if echo "$output" | grep -q "Cannot find module"; then
             echo "::error::image is missing modules at runtime"
             exit 1
           fi
-          if ! echo "$output" | grep -q "ECONNREFUSED"; then
-            echo "::error::boot did not reach the DB connection step"
+          if ! echo "$output" | grep -Fq "ECONNREFUSED"; then
+            echo "::error::boot did not reach the expected startup step"
             exit 1
           fi
+
+      - name: Verify packaged bot migrations on PostgreSQL 17
+        run: |
+          docker network create migration-test
+          docker run -d --name migration-db --network migration-test \
+            -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=scrubjay \
+            --health-cmd='pg_isready -U postgres -d scrubjay' --health-interval=1s \
+            postgres:17
+          trap 'docker rm -f migration-db; docker network rm migration-test' EXIT
+          timeout 60 sh -c 'until [ "$(docker inspect -f "{{.State.Health.Status}}" migration-db)" = healthy ]; do sleep 1; done'
+          for pass in 1 2; do
+            docker run --rm --network migration-test \
+              -e DATABASE_URL=postgres://postgres:ci@migration-db/scrubjay \
+              bot:smoke node dist/db/migrate.js
+          done
+          docker exec migration-db psql -U postgres -d scrubjay -v ON_ERROR_STOP=1 \
+            -c 'SELECT state_code FROM channel_ebird_subscriptions LIMIT 1'

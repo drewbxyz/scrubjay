@@ -40,9 +40,11 @@ export const DiscordFeaturesLive = Layer.effectDiscard(
     );
     yield* Effect.forkScoped(
       gateway.handleDispatch("MESSAGE_REACTION_ADD", (event) =>
-        handleFilterReaction(threshold, event).pipe(
-          safely("Failed to process filter reaction"),
-        ),
+        handleFilterReaction(
+          application.bot?.id ?? application.id,
+          threshold,
+          event,
+        ).pipe(safely("Failed to process filter reaction")),
       ),
       { startImmediately: true },
     );

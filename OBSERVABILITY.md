@@ -13,7 +13,7 @@ the SDK is never loaded — a fork gets zero observability, zero overhead, and
 zero new runtime behavior.
 
 ```sh
-OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 node dist/src/main.js
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm start
 ```
 
 Standard OTel environment variables are honored (read by the SDK itself,
@@ -32,18 +32,17 @@ never re-invented):
 Only OTLP over HTTP/protobuf is wired; `OTEL_EXPORTER_OTLP_PROTOCOL=grpc` is
 not supported.
 
-App-owned (non-OTel) knob: `LOG_LEVEL` — pino log level (`info` default).
+App-owned (non-OTel) knob: `LOG_LEVEL` — minimum log level (`info` default).
 
 ## Signals
 
-**Logs** — always-on structured JSON on stdout (pino). With telemetry
+**Logs** — always-on structured JSON on stdout. With telemetry
 enabled, each line gains `trace_id`/`span_id` when inside a span, and log
 records are also exported over OTLP.
 
 **Traces** — root spans for every Discord interaction (named by command,
 e.g. `subscription add`) and every cron run (`job dispatch`, `job ingest`,
-`job retention`), with nested spans from auto-instrumented pg queries,
-outbound HTTP (Discord REST, eBird), Express, and Nest handlers. `/health`
+`job retention`), with nested spans for database queries and eBird requests. `/health`
 requests are not traced.
 
 **Metrics** — pushed every `OTEL_METRIC_EXPORT_INTERVAL`:
@@ -52,13 +51,12 @@ requests are not traced.
 |---|---|---|
 | `scrubjay.command.duration` (ms) | histogram | interaction latency, by `command` + `status` |
 | `scrubjay.command.errors` | counter | handler failures, by `command` |
-| `scrubjay.job.duration` (ms) | histogram | job run duration by `job_name` (legacy Nest also includes `status`) |
+| `scrubjay.job.duration` (ms) | histogram | job run duration by `job_name` |
 | `scrubjay.job.runs` | counter | job runs by `job_name` and `status` |
 | `scrubjay.dispatch.queue.depth` | gauge | pending alerts per dispatch tick; rising = falling behind |
 | `scrubjay.discord.gateway.reconnects` | counter | gateway instability, by `event` |
 | `db.client.connection.count` | gauge | pg pool connections, by `state` (`used`/`idle`) |
 | `db.client.connection.pending_requests` | gauge | callers waiting on a saturated pool |
-| `scrubjay.db.pool.errors` | counter | idle pg client errors |
 
 ## Liveness
 
@@ -93,7 +91,7 @@ docker run --rm -p 4318:4318 \
 ```
 
 Then start the bot with `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318`
-(e.g. in `apps/scrubjay-discord/.env`) and watch the collector's stdout:
+(e.g. in `apps/bot/.env`) and watch the collector's stdout:
 spans appear as commands run and crons tick, metrics arrive every minute,
 and every log line shows up as a log record.
 

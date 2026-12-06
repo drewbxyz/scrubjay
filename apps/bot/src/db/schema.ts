@@ -72,6 +72,10 @@ export const observations = pgTable(
   ],
 );
 
+export const initializedEBirdRegions = pgTable("initialized_ebird_regions", {
+  stateCode: text("state_code").primaryKey(),
+});
+
 export const channelEBirdSubscriptions = pgTable(
   "channel_ebird_subscriptions",
   {

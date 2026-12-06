@@ -24,9 +24,6 @@ export const PoolMetricsLive = Layer.effectDiscard(
       yield* Metric.update(used, stats.used);
       yield* Metric.update(idle, stats.idle);
       yield* Metric.update(pending, stats.pending);
-    }).pipe(
-      Effect.repeat(Schedule.spaced("5 seconds")),
-      Effect.forkScoped,
-    );
+    }).pipe(Effect.repeat(Schedule.spaced("5 seconds")), Effect.forkScoped);
   }),
 );

@@ -1,6 +1,6 @@
 import { NodeHttpClient } from "@effect/platform-node";
 import { DiscordREST, DiscordRESTMemoryLive } from "dfx";
-import { Effect, Layer, Context } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { DiscordConfigLayer } from "./DiscordConfig.ts";
 
 const DiscordLayer = DiscordRESTMemoryLive.pipe(

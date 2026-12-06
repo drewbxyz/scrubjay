@@ -14,7 +14,6 @@ export class AlertSender extends Context.Service<
   }
 >()("AlertSender") {}
 
-
 export const AlertSenderLive = Layer.effect(
   AlertSender,
   Effect.gen(function* () {

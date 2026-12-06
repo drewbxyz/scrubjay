@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { addChannelFilter, isChannelFilterable } from "./Filters.js";
 
 export const handleFilterReaction = (
+  botId: string,
   threshold: number,
   reaction: Discord.GatewayMessageReactionAddDispatchData,
 ) =>
@@ -21,6 +22,7 @@ export const handleFilterReaction = (
       reaction.channel_id,
       reaction.message_id,
     );
+    if (message.author.id !== botId) return;
     const votes = message.reactions?.find(
       ({ emoji }) => emoji.name === "👎" && !emoji.id,
     );

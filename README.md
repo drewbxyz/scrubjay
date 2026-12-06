@@ -6,12 +6,11 @@ ScrubJay is a Discord bot built for the California Birding community, and has si
 
 - Poll eBird on a 15 minute schedule, normalize observations with Drizzle ORM, and keep location metadata current.
 - Group alerts per channel and send Discord embeds with media counts and confirmation status while avoiding repeat deliveries.
-- Necord and discord.js power slash commands and reactions; a `ping` command is included for basic health checks.
+- Discord slash commands manage subscriptions and filters. The Effect bot uses dfx for its REST and gateway connections.
 - Local mock of the eBird v2 API lets you develop without hitting the production service.
 
 ## Repository layout
 
-- `apps/scrubjay-discord` - Discord bot service (NestJS, Necord, Drizzle, discord.js).
 - `apps/bot` - Effect bot and its Drizzle schema and migration tooling.
 - `apps/test-api` - Mock eBird API for local development and tests.
 - `packages/typescript-config` - Shared TypeScript config.
@@ -51,9 +50,35 @@ The Effect bot uses the schema in `apps/bot/src/db/schema.ts` and the migration 
 
 Point `DATABASE_URL` at the Effect bot’s own database. For local development, the example uses the Postgres service from Docker Compose.
 
-The legacy Nest bot can be started separately with `pnpm --filter scrubjay-discord dev`. Both bots serve `GET /health` and manage channel subscriptions and filters through Discord. Optional telemetry export is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
+The bot serves `GET /health` and manages channel subscriptions and filters through Discord. Optional telemetry export is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
 
 The Effect bot polls eBird every 15 minutes. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
+
+## Deploying the Effect bot
+
+Changesets releases publish versioned images to `ghcr.io/drewbxyz/bot`. Use the same image tag for the migration job and bot service. Supply a production `DATABASE_URL`, `DISCORD_TOKEN`, and `EBIRD_TOKEN` through your deployment environment. The database host must be reachable from the container. Leave `EBIRD_BASE_URL` unset to use live eBird.
+
+Run the migration job once and wait for it to exit successfully before starting the service. For example, with the variables exported in your shell and `IMAGE` set to the released image and tag:
+
+```sh
+docker run --rm -e DATABASE_URL "$IMAGE" node dist/db/migrate.js
+docker run -d --name scrubjay-bot --restart unless-stopped \
+  -e DATABASE_URL -e DISCORD_TOKEN -e EBIRD_TOKEN \
+  -p 127.0.0.1:3000:3000 "$IMAGE"
+```
+
+Run one bot instance per database. During upgrades, stop the old instance before starting its replacement. A rolling deployment with two active workers can send the same alert twice. The image runs as a non-root user and checks `GET /health` on `PORT` (default 3000). A successful Discord send followed by a failed delivery record can still result in a repeat alert on retry.
+
+## Testing
+
+Run `pnpm test` for workspace unit tests and mock eBird contract tests. The bot also has dedicated integration and end-to-end commands:
+
+```sh
+pnpm test:integration
+pnpm test:e2e
+```
+
+The database suites use disposable Postgres databases through Testcontainers and need Docker. The end-to-end suite launches the compiled bot with local Discord and eBird fixtures. Run `pnpm --filter bot test:cov` to collect coverage from bot unit and integration tests.
 
 ## Notes
 

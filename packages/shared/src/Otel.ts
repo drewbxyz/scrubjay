@@ -12,4 +12,6 @@ export const layer = (defaultServiceName: string) =>
         }),
       ),
     ),
-  ).pipe(Layer.provide([OtlpSerialization.layerProtobuf, FetchHttpClient.layer]));
+  ).pipe(
+    Layer.provide([OtlpSerialization.layerProtobuf, FetchHttpClient.layer]),
+  );

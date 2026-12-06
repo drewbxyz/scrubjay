@@ -1,0 +1,271 @@
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
+import { promisify } from "node:util";
+import { expect, it, vi } from "vitest";
+import { type WebSocket, WebSocketServer } from "ws";
+import { createTestDb, seedSubscription } from "../support/db.ts";
+import { observation } from "../support/ebird.ts";
+
+const applicationId = "123456789012345678";
+const channelId = "234567890123456789";
+const guildId = "345678901234567890";
+const token = "fixture-discord-token";
+const ebirdToken = "fixture-ebird-token";
+
+it("boots the compiled bot, suppresses startup observations, handles Discord events, and shuts down", async () => {
+  const { db, pool } = await createTestDb({ migrated: false });
+  const received: { method?: string; path?: string; body: unknown }[] = [];
+  const unexpected: string[] = [];
+  const ready = Promise.withResolvers<WebSocket>();
+  let gatewayUrl = "";
+  let identify: unknown;
+  let sequence = 0;
+  const dispatch = (socket: WebSocket, type: string, data: unknown) =>
+    socket.send(JSON.stringify({ d: data, op: 0, s: ++sequence, t: type }));
+
+  const server = createServer(async (request, response) => {
+    const path = request.url;
+    const method = request.method;
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const raw = Buffer.concat(chunks).toString();
+    const body: unknown = raw ? JSON.parse(raw) : undefined;
+    received.push({ body, method, path });
+
+    let reply: unknown;
+    if (
+      path === "/v2/data/obs/US-CA/recent/notable?back=7&detail=full" &&
+      request.headers["x-ebirdapitoken"] === ebirdToken
+    ) {
+      reply = [observation("startup")];
+    } else if (request.headers.authorization === `Bot ${token}`) {
+      switch (`${method} ${path}`) {
+        case "GET /api/v10/gateway/bot":
+          reply = {
+            session_start_limit: {
+              max_concurrency: 1,
+              remaining: 1000,
+              reset_after: 0,
+              total: 1000,
+            },
+            shards: 1,
+            url: gatewayUrl,
+          };
+          break;
+        case "GET /api/v10/applications/@me":
+          reply = { id: applicationId };
+          break;
+        case `PUT /api/v10/applications/${applicationId}/guilds/${guildId}/commands`:
+          reply = [];
+          break;
+        case `GET /api/v10/channels/${channelId}/messages/fixture-message`:
+          reply = {
+            author: { id: applicationId },
+            embeds: [{ title: "Vermilion Flycatcher - Santa Clara" }],
+            reactions: [{ count: 3, emoji: { id: null, name: "👎" } }],
+          };
+          break;
+      }
+    }
+    if (path?.startsWith("/api/v10/interactions/") && method === "POST") {
+      reply = {};
+    }
+    if (reply === undefined) {
+      unexpected.push(`${method} ${path}`);
+      response.writeHead(404, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ code: 0, message: "Unexpected request" }));
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(reply));
+  });
+  const gateway = new WebSocketServer({ path: "/gateway", server });
+  gateway.on("connection", (socket) => {
+    socket.send(JSON.stringify({ d: { heartbeat_interval: 1_000 }, op: 10 }));
+    socket.on("message", (data) => {
+      const payload = JSON.parse(data.toString());
+      if (payload.op === 2) {
+        identify = payload.d;
+        dispatch(socket, "READY", {
+          resume_gateway_url: gatewayUrl,
+          session_id: "fixture-session",
+        });
+        ready.resolve(socket);
+      }
+      if (payload.op === 1) socket.send(JSON.stringify({ op: 11 }));
+    });
+  });
+
+  let child: ReturnType<typeof spawn> | undefined;
+  let closed: Promise<unknown[]> | undefined;
+  try {
+    await promisify(execFile)(
+      process.execPath,
+      ["--enable-source-maps", "dist/db/migrate.js"],
+      {
+        cwd: new URL("../../", import.meta.url),
+        env: { DATABASE_URL: pool.options.connectionString },
+        timeout: 10_000,
+      },
+    );
+    await seedSubscription(db, { channelId, countyCode: "*" });
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing fixture address");
+    const fixtureUrl = `http://127.0.0.1:${address.port}`;
+    gatewayUrl = `ws://127.0.0.1:${address.port}/gateway`;
+
+    const reservation = createTcpServer();
+    await once(reservation.listen(0, "127.0.0.1"), "listening");
+    const socketAddress = reservation.address();
+    await new Promise<void>((resolve, reject) =>
+      reservation.close((error) => (error ? reject(error) : resolve())),
+    );
+    if (!socketAddress || typeof socketAddress === "string")
+      throw new Error("Missing health port");
+    const healthUrl = `http://127.0.0.1:${socketAddress.port}/health`;
+
+    child = spawn(process.execPath, ["--enable-source-maps", "dist/main.js"], {
+      cwd: new URL("../../", import.meta.url),
+      env: {
+        DATABASE_URL: pool.options.connectionString,
+        DEVELOPMENT_GUILD_ID: guildId,
+        DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
+        DISCORD_BOT_TOKEN: token,
+        DISCORD_GATEWAY_URL: gatewayUrl,
+        EBIRD_BASE_URL: fixtureUrl,
+        EBIRD_TOKEN: ebirdToken,
+        OTEL_LOGS_EXPORTER: "none",
+        OTEL_METRICS_EXPORTER: "none",
+        OTEL_TRACES_EXPORTER: "none",
+        PORT: String(socketAddress.port),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    closed = once(child, "close");
+    const output: string[] = [];
+    child.stdout?.on("data", (chunk) => output.push(String(chunk)));
+    child.stderr?.on("data", (chunk) => output.push(String(chunk)));
+
+    await vi.waitFor(
+      async () => {
+        const response = await fetch(healthUrl).catch((cause) => {
+          throw new Error(
+            output.join("\n") || "Health listener is still starting",
+            { cause },
+          );
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({
+          info: {
+            database: { status: "up" },
+            dispatch: {
+              last24h: { expired: 0, failed: 0, sent: 0, suppressed: 1 },
+            },
+            ingest: {
+              regions: {
+                "US-CA": { lastSuccessAt: expect.any(String), stale: false },
+              },
+              sources: ["US-CA"],
+            },
+          },
+          status: "ok",
+        });
+      },
+      { timeout: 5_000 },
+    );
+
+    await vi.waitFor(
+      () => {
+        expect(received).toContainEqual({
+          body: expect.arrayContaining([
+            expect.objectContaining({ name: "ping" }),
+            expect.objectContaining({
+              default_member_permissions: "8",
+              name: "subscription",
+            }),
+          ]),
+          method: "PUT",
+          path: `/api/v10/applications/${applicationId}/guilds/${guildId}/commands`,
+        });
+        expect(identify, output.join("\n")).toMatchObject({
+          intents: 1537,
+          token,
+        });
+      },
+      { timeout: 5_000 },
+    );
+    expect((await fetch(new URL("/missing", healthUrl))).status).toBe(404);
+    const socket = await ready.promise;
+    const interactionId = (
+      (BigInt(Date.now()) - 1_420_070_400_000n) <<
+      22n
+    ).toString();
+    dispatch(socket, "INTERACTION_CREATE", {
+      application_id: applicationId,
+      channel_id: channelId,
+      data: { name: "ping", type: 1 },
+      guild_id: guildId,
+      id: interactionId,
+      token: "fixture-interaction",
+      type: 2,
+    });
+    dispatch(socket, "MESSAGE_REACTION_ADD", {
+      channel_id: channelId,
+      emoji: { id: null, name: "👎" },
+      member: { user: { bot: false } },
+      message_id: "fixture-message",
+    });
+
+    await vi.waitFor(
+      async () => {
+        expect(received).toContainEqual({
+          body: {
+            data: {
+              allowed_mentions: { parse: [] },
+              content: expect.stringMatching(/^Pong! Latency: \d+ms$/),
+            },
+            type: 4,
+          },
+          method: "POST",
+          path: `/api/v10/interactions/${interactionId}/fixture-interaction/callback?with_response=true`,
+        });
+        expect(
+          (
+            await pool.query(
+              "select channel_id, common_name from filtered_species",
+            )
+          ).rows,
+        ).toEqual([
+          { channel_id: channelId, common_name: "Vermilion Flycatcher" },
+        ]);
+      },
+      { timeout: 5_000 },
+    );
+
+    expect(unexpected).toEqual([]);
+    expect(child.kill("SIGTERM")).toBe(true);
+    await vi.waitFor(
+      () => {
+        // Effect NodeRuntime reports an external interruption as exit code 130.
+        expect(child?.exitCode, output.join("\n")).toBe(130);
+        expect(gateway.clients.size).toBe(0);
+      },
+      { timeout: 5_000 },
+    );
+    await expect(closed).resolves.toEqual([130, null]);
+  } finally {
+    if (child?.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
+    await closed;
+    for (const socket of gateway.clients) socket.terminate();
+    gateway.close();
+    if (server.listening) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    await pool.end();
+  }
+});

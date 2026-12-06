@@ -1,0 +1,70 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "9ac4fe73-0131-471b-bbf8-24eaf5833b70",
+  "prevIds": [
+    "c12c4b25-ebc7-4e19-9e59-5288ea013f04"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "initialized_ebird_regions"
+      ],
+      "writes": [
+        "s|tbl|public.initialized_ebird_regions",
+        "n|tbl|public.initialized_ebird_regions",
+        "e|tbl|public.initialized_ebird_regions",
+        "n|rel|public.initialized_ebird_regions",
+        "n|type|public.initialized_ebird_regions",
+        "n|rel|public.initialized_ebird_regions_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "initialized_ebird_regions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "initialized_ebird_regions",
+        "name": "state_code",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "initialized_ebird_regions",
+        "name": "initialized_ebird_regions_pkey",
+        "columns": [
+          "state_code"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

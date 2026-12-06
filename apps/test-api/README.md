@@ -1,7 +1,7 @@
 # Mock eBird API
 
-A mock of the one eBird API v2 endpoint ScrubJay consumes, for local development
-without a real eBird token.
+An Effect HTTP server that mocks the eBird API v2 endpoint ScrubJay consumes
+for local development without a real eBird token.
 
 ## Endpoints
 
@@ -45,8 +45,9 @@ previously served and fresh observations.
 
 ```
 src/
+├── app.ts          # Effect HTTP routes and request middleware
 ├── data/           # Static data (species, regions, hotspots)
-├── middleware/     # Express middleware (auth, rate limiting)
+├── middleware/     # API token verification and rate limiting
 ├── routes/         # The notable-observations route
 └── index.ts        # Application entry point
 ```

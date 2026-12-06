@@ -1,19 +1,19 @@
+import { createServer } from "node:http";
 import { NodeHttpServer, NodeRuntime } from "@effect/platform-node";
 import { DiscordGatewayLayer } from "@scrubjay/discord/DiscordGateway";
 import * as Otel from "@scrubjay/shared/Otel";
 import { Config, Layer, Logger, References } from "effect";
-import { createServer } from "node:http";
 import { BotLive } from "./Bot.ts";
 import { DatabaseLive } from "./db/Database.ts";
 
 const levels = {
-  trace: "Trace",
   debug: "Debug",
-  info: "Info",
-  warn: "Warn",
   error: "Error",
   fatal: "Fatal",
+  info: "Info",
   silent: "None",
+  trace: "Trace",
+  warn: "Warn",
 } as const;
 
 const LogLevelLive = Layer.effect(

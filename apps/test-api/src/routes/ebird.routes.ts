@@ -1,4 +1,5 @@
-import express from "express";
+import { Effect } from "effect";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import moment from "moment-timezone";
 import { hotspots } from "../data/hotspots.ts";
 import { regions } from "../data/regions.ts";
@@ -37,31 +38,20 @@ export interface eBirdObservation {
   isChecklistReviewed: boolean;
 }
 
-// Pool of existing locations for reuse
-const locationPool: Record<
-  string,
-  { locId: string; locName: string; lat: number; lng: number }[]
-> = {};
-
-// Initialize location pools from hotspots data
-Object.keys(hotspots).forEach((regionCode) => {
-  const regionHotspots = hotspots[regionCode as keyof typeof hotspots];
-  if (regionHotspots) {
-    locationPool[regionCode] = regionHotspots.map((hotspot) => ({
-      lat: hotspot.lat,
-      lng: hotspot.lng,
-      locId: hotspot.locId,
-      locName: hotspot.locName,
-    }));
-  }
-});
+type Location = {
+  locId: string;
+  locName: string;
+  lat: number;
+  lng: number;
+};
 
 function generateRandomObservation(
-  regionCode: string,
-  hotspot?: { locId: string; locName: string; lat: number; lng: number },
-  daysBack: number = 7,
+  regionCode: keyof typeof regions,
+  locationPool: Location[],
+  hotspot: Location | undefined,
+  daysBack: number,
 ): eBirdObservation {
-  const region = regions[regionCode as keyof typeof regions];
+  const region = regions[regionCode];
   const randomSpecies = species[Math.floor(Math.random() * species.length)];
   const randomSubregion = Object.keys(region.counties)[
     Math.floor(Math.random() * Object.keys(region.counties).length)
@@ -71,19 +61,15 @@ function generateRandomObservation(
     throw new Error("Unable to generate observation data");
   }
 
-  let hotspotData: { locId: string; locName: string; lat: number; lng: number };
+  let hotspotData: Location;
 
   if (hotspot) {
     hotspotData = hotspot;
   } else {
     const shouldReuseLocation = Math.random() < 0.8;
-    const availableLocations = locationPool[regionCode] || [];
-
-    if (shouldReuseLocation && availableLocations.length > 0) {
+    if (shouldReuseLocation && locationPool.length > 0) {
       const randomLocation =
-        availableLocations[
-          Math.floor(Math.random() * availableLocations.length)
-        ];
+        locationPool[Math.floor(Math.random() * locationPool.length)];
       // biome-ignore lint/style/noNonNullAssertion: We know it exists because we checked length > 0
       hotspotData = randomLocation!;
     } else {
@@ -94,10 +80,7 @@ function generateRandomObservation(
         locName: `Random Location ${Math.floor(Math.random() * 1000)}`,
       };
 
-      if (!locationPool[regionCode]) {
-        locationPool[regionCode] = [];
-      }
-      locationPool[regionCode].push(hotspotData);
+      locationPool.push(hotspotData);
     }
   }
 
@@ -143,42 +126,52 @@ function generateRandomObservation(
   };
 }
 
-export function createEbirdRoutes() {
-  const router = express.Router();
+function isKnownRegion(regionCode: string): regionCode is keyof typeof regions {
+  return Object.hasOwn(regions, regionCode);
+}
 
-  // In-memory storage for observations
-  const notableObservations: Record<string, eBirdObservation[]> = {};
+export function createNotableObservationsHandler() {
+  const notableObservations = new Map<string, eBirdObservation[]>();
+  const locationPools = new Map<string, Location[]>(
+    Object.entries(hotspots).map(([regionCode, locations]) => [
+      regionCode,
+      [...locations],
+    ]),
+  );
 
-  // Notable observations in a region
-  router.get("/data/obs/:regionCode/recent/notable", (req, res) => {
-    const { regionCode } = req.params;
-    const {
-      maxResults = "50",
-      includeProvisional = "false",
-      hotspot = "false",
-      back = "7",
-    } = req.query;
+  return Effect.gen(function* () {
+    const { regionCode } = yield* HttpRouter.params;
+    const { maxResults, includeProvisional, hotspot, back } =
+      yield* HttpServerRequest.ParsedSearchParams;
 
     if (!regionCode) {
-      return res.status(400).json({ error: "Region code is required" });
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Region code is required" },
+        { status: 400 },
+      );
     }
 
-    const region = regions[regionCode as keyof typeof regions];
-    if (!region) {
-      return res.status(404).json({ error: "Region not found" });
+    if (!isKnownRegion(regionCode)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "Region not found" },
+        { status: 404 },
+      );
     }
 
+    const locationPool = locationPools.get(regionCode) ?? [];
+    locationPools.set(regionCode, locationPool);
+    const regionHotspots = hotspots[regionCode] ?? [];
     const maxResultsNum = Math.min(
-      parseInt(maxResults as string, 10) || 50,
+      parseInt(String(maxResults), 10) || 50,
       10000,
     );
     const includeProv = includeProvisional === "true";
     const hotspotOnly = hotspot === "true";
-    const daysBack = parseInt(back as string, 10) || 7;
+    const daysBack = parseInt(String(back), 10) || 7;
 
     // Filter existing observations to only include those within the time window
     const cutoffDate = moment().subtract(daysBack, "days");
-    const existingNotable = (notableObservations[regionCode] || []).filter(
+    const existingNotable = (notableObservations.get(regionCode) ?? []).filter(
       (obs) => moment(obs.obsDt).isAfter(cutoffDate),
     );
 
@@ -187,14 +180,16 @@ export function createEbirdRoutes() {
     // Generate more observations (up to 10, or maxResultsNum if less)
     const numToGenerate = Math.min(maxResultsNum, 10);
     for (let i = 0; i < numToGenerate; i++) {
-      const hotspotData =
-        hotspotOnly && hotspots[regionCode]
-          ? hotspots[regionCode][
-              Math.floor(Math.random() * hotspots[regionCode].length)
-            ]
-          : undefined;
+      const hotspotData = hotspotOnly
+        ? regionHotspots[Math.floor(Math.random() * regionHotspots.length)]
+        : undefined;
 
-      const obs = generateRandomObservation(regionCode, hotspotData, daysBack);
+      const obs = generateRandomObservation(
+        regionCode,
+        locationPool,
+        hotspotData,
+        daysBack,
+      );
       obs.obsReviewed = true;
       obs.evidence =
         Math.random() > 0.5
@@ -206,13 +201,10 @@ export function createEbirdRoutes() {
       }
     }
 
-    notableObservations[regionCode] = [
-      ...existingNotable,
-      ...newNotableObservations,
-    ].slice(-maxResultsNum);
-
-    res.json(notableObservations[regionCode]);
+    const observations = [...existingNotable, ...newNotableObservations].slice(
+      -maxResultsNum,
+    );
+    notableObservations.set(regionCode, observations);
+    return HttpServerResponse.jsonUnsafe(observations);
   });
-
-  return router;
 }

@@ -17,18 +17,20 @@ const BootstrapLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const ingest = yield* Ingest;
     const queue = yield* AlertQueue;
-    yield* ingest();
+    yield* ingest.bootstrap;
 
-    let suppressed = 0;
+    let sweepSuppressed = 0;
     for (;;) {
       const pending = yield* queue.pendingEBirdAlerts();
       if (pending.length === 0) break;
 
       yield* queue.record(pending, "suppressed");
       yield* Metric.update(suppressedAlerts, pending.length);
-      suppressed += pending.length;
+      sweepSuppressed += pending.length;
     }
-    yield* Effect.logInfo("eBird startup population complete", { suppressed });
+    yield* Effect.logInfo("eBird startup population complete", {
+      sweepSuppressed,
+    });
   }).pipe(Effect.withSpan("Workers.bootstrap")),
 );
 
@@ -38,7 +40,7 @@ const make = Effect.gen(function* () {
   const dispatch = yield* DispatchWorker;
   const ingestLock = yield* Semaphore.make(1);
   const ingest = ingestLock.withPermits(1)(
-    ingestRegions(dispatch.wake).pipe(withJobTelemetry("ingest")),
+    ingestRegions.poll(dispatch.wake).pipe(withJobTelemetry("ingest")),
   );
 
   yield* Effect.forkScoped(

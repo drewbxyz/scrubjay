@@ -9,6 +9,9 @@
   "exports": {
     "./Otel": "./dist/Otel.js"
   },
+  "files": [
+    "dist"
+  ],
   "name": "@scrubjay/shared",
   "private": true,
   "scripts": {

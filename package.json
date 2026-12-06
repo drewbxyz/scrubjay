@@ -14,6 +14,8 @@
     "format-and-lint": "biome check .",
     "format-and-lint:fix": "biome check . --write",
     "start": "turbo run bot#start",
-    "test": "turbo run test"
+    "test": "turbo run test",
+    "test:e2e": "turbo run bot#test:e2e",
+    "test:integration": "turbo run bot#test:integration"
   }
 }

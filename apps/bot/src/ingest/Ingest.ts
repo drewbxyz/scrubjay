@@ -1,8 +1,10 @@
+import { eq } from "drizzle-orm";
 import { Context, Effect, Layer, Metric } from "effect";
 import { Database } from "../db/Database.ts";
 import { channelEBirdSubscriptions } from "../db/schema.ts";
+import { alertOutcomes } from "../dispatch/AlertMetrics.ts";
 import { HealthState } from "../health/HealthState.ts";
-import { makeFetcher } from "./EBird.ts";
+import { type EBirdObservation, makeFetcher } from "./EBird.ts";
 import { transformObservations } from "./Observation.ts";
 import { ObservationStore, ObservationStoreLive } from "./ObservationStore.ts";
 
@@ -11,44 +13,77 @@ const records = Metric.counter("scrubjay.ingest.records", {
   description: "eBird observations upserted per ingest, by region",
 });
 
+const suppressedAlerts = Metric.withAttributes(alertOutcomes, {
+  status: "suppressed",
+});
+
 const make = Effect.gen(function* () {
   const db = yield* Database;
   const health = yield* HealthState;
   const fetchRegion = yield* makeFetcher;
-  const upsert = yield* ObservationStore;
+  const store = yield* ObservationStore;
 
-  return (onRegionSuccess: Effect.Effect<void> = Effect.void) =>
+  const ingestRegion = (region: string, observations: EBirdObservation[]) =>
+    Effect.gen(function* () {
+      const batch = transformObservations(observations);
+      const suppressed = yield* store.save(region, batch);
+      if (suppressed > 0) {
+        yield* Metric.update(suppressedAlerts, suppressed);
+      }
+      yield* health.recordIngestSuccess(region);
+      yield* Metric.update(
+        Metric.withAttributes(records, { region }),
+        batch.length,
+      );
+      yield* Effect.logInfo("Ingested eBird observations", {
+        count: batch.length,
+        region,
+        suppressed,
+      });
+    });
+
+  const forRegions = <E>(run: (region: string) => Effect.Effect<void, E>) =>
     Effect.gen(function* () {
       const sources = yield* db
         .selectDistinct({ region: channelEBirdSubscriptions.stateCode })
-        .from(channelEBirdSubscriptions);
+        .from(channelEBirdSubscriptions)
+        .where(eq(channelEBirdSubscriptions.active, true));
       yield* health.recordIngestTick(sources.map(({ region }) => region));
       if (sources.length === 0) {
         yield* Effect.logWarning("No eBird sources configured");
       }
 
-      for (const { region } of sources) {
-        yield* Effect.gen(function* () {
-          const observations = yield* fetchRegion(region);
-          const batch = transformObservations(observations);
-          yield* upsert(batch);
-          yield* onRegionSuccess;
-          yield* health.recordIngestSuccess(region);
-          yield* Metric.update(
-            Metric.withAttributes(records, { region }),
-            batch.length,
-          );
-          yield* Effect.logInfo("Ingested eBird observations", {
-            count: batch.length,
+      for (const { region } of sources) yield* run(region);
+    });
+
+  return {
+    bootstrap: forRegions((region) =>
+      Effect.gen(function* () {
+        const fetched = yield* Effect.result(fetchRegion(region));
+        if (fetched._tag === "Failure") {
+          // The next successful poll must establish a new suppressed baseline.
+          yield* store.invalidate(region);
+          yield* Effect.logError("eBird bootstrap fetch failed", {
+            error: fetched.failure,
             region,
           });
-        }).pipe(
+          return;
+        }
+
+        yield* ingestRegion(region, fetched.success);
+      }),
+    ),
+    poll: (onRegionSuccess: Effect.Effect<void>) =>
+      forRegions((region) =>
+        fetchRegion(region).pipe(
+          Effect.flatMap((observations) => ingestRegion(region, observations)),
+          Effect.andThen(onRegionSuccess),
           Effect.catch((error) =>
             Effect.logError("eBird ingest failed", { error, region }),
           ),
-        );
-      }
-    });
+        ),
+      ),
+  };
 });
 
 export class Ingest extends Context.Service<

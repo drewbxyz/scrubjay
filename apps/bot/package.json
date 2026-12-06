@@ -12,10 +12,18 @@
   "description": "",
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
+    "@testcontainers/postgresql": "^12.2.1",
+    "@vitest/coverage-v8": "^4.1.12",
     "drizzle-kit": "1.0.0-rc.6",
     "pg": "^8.23.1",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "ws": "^8.23.1"
   },
+  "files": [
+    "dist",
+    "drizzle"
+  ],
   "keywords": [],
   "license": "ISC",
   "name": "bot",
@@ -26,7 +34,11 @@
     "db:check": "drizzle-kit check",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js"
+    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js",
+    "test": "vitest run --project unit",
+    "test:cov": "vitest run --coverage --project unit --project integration",
+    "test:e2e": "vitest run --project e2e",
+    "test:integration": "vitest run --project integration"
   },
   "type": "module",
   "version": "1.0.0"

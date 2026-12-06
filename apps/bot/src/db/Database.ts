@@ -23,7 +23,7 @@ export const DatabaseLive = Layer.effect(
           connectTimeout: Duration.seconds(10),
           idleTimeout: Duration.seconds(30),
           maxConnections: 10,
-          startupParameters: { statement_timeout: "30000" },
+          startupParameters: { statement_timeout: "30000", TimeZone: "UTC" },
           url,
         })),
       ),

@@ -1,11 +1,12 @@
 {
   "dependencies": {
-    "express": "^4.22.3",
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:",
     "moment-timezone": "^0.5.48"
   },
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
-    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.5",
     "@typescript/native-preview": "7.0.0-dev.20260707.2"
   },
   "main": "src/index.ts",
@@ -13,7 +14,8 @@
   "private": true,
   "scripts": {
     "check-types": "tsgo --noEmit",
-    "dev": "node --watch src/index.ts"
+    "dev": "node --watch src/index.ts",
+    "test": "node --test src/app.test.ts"
   },
   "type": "module",
   "version": "1.0.0"

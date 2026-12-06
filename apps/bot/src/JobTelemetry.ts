@@ -9,7 +9,8 @@ const runs = Metric.counter("scrubjay.job.runs", {
   description: "Job runs by outcome",
 });
 
-export const withJobTelemetry = (job: string) =>
+export const withJobTelemetry =
+  (job: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
     effect.pipe(
       Effect.trackDuration(

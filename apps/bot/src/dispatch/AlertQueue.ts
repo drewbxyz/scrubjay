@@ -2,6 +2,7 @@ import { and, asc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.js";
+import { lockEBirdChannel, lockEBirdRegion } from "../db/EBirdRegionLock.js";
 import {
   channelEBirdSubscriptions,
   type DeliveryStatus,
@@ -144,21 +145,35 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const deactivateChannel = Effect.fn("AlertQueue.deactivateChannel")(
-    function* (channelId: string) {
-      const rows = yield* db
-        .update(channelEBirdSubscriptions)
-        .set({ active: false })
-        .where(
-          and(
-            eq(channelEBirdSubscriptions.channelId, channelId),
-            eq(channelEBirdSubscriptions.active, true),
-          ),
-        )
-        .returning({ channelId: channelEBirdSubscriptions.channelId });
-      return rows.length;
-    },
-  );
+  const deactivateChannelSubscriptions = Effect.fn(
+    "AlertQueue.deactivateChannel",
+  )(function* (channelId: string) {
+    yield* db.execute(lockEBirdChannel(channelId));
+    const activeChannel = and(
+      eq(channelEBirdSubscriptions.channelId, channelId),
+      eq(channelEBirdSubscriptions.active, true),
+    );
+    const { stateCode } = channelEBirdSubscriptions;
+    const regions = yield* db
+      .select({ stateCode })
+      .from(channelEBirdSubscriptions)
+      .where(activeChannel)
+      .groupBy(stateCode)
+      // Order by the advisory lock key so every channel locks regions in the same order.
+      .orderBy(sql`hashtext(${stateCode})`);
+    for (const region of regions) {
+      yield* db.execute(lockEBirdRegion(region.stateCode));
+    }
+    const rows = yield* db
+      .update(channelEBirdSubscriptions)
+      .set({ active: false })
+      .where(activeChannel)
+      .returning({ channelId: channelEBirdSubscriptions.channelId });
+    return rows.length;
+  });
+
+  const deactivateChannel = (channelId: string) =>
+    db.transaction(() => deactivateChannelSubscriptions(channelId));
 
   const recordChannelGone = (
     channelId: string,
@@ -166,8 +181,8 @@ const make = Effect.gen(function* () {
     detail: string,
   ) =>
     db.transaction(() =>
-      record(alerts, "failed", detail).pipe(
-        Effect.andThen(deactivateChannel(channelId)),
+      deactivateChannelSubscriptions(channelId).pipe(
+        Effect.tap(() => record(alerts, "failed", detail)),
       ),
     );
 

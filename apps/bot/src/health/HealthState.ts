@@ -16,12 +16,14 @@ const make = Effect.gen(function* () {
     recordDispatchTick: Clock.currentTimeMillis.pipe(
       Effect.map((now) => {
         lastDispatchTick = now;
+        return undefined;
       }),
     ),
     recordIngestSuccess: (region: string) =>
       Clock.currentTimeMillis.pipe(
         Effect.map((now) => {
           successes.set(region, now);
+          return undefined;
         }),
       ),
     recordIngestTick: (regions: string[]) =>
@@ -29,6 +31,7 @@ const make = Effect.gen(function* () {
         Effect.map((now) => {
           lastIngestTick = now;
           sources = regions;
+          return undefined;
         }),
       ),
     snapshot: Clock.currentTimeMillis.pipe(
@@ -44,7 +47,8 @@ const make = Effect.gen(function* () {
                 region,
                 {
                   lastSuccessAt: isoDate(lastSuccess ?? null),
-                  stale: now - (lastSuccess ?? bootedAt) > INGEST_STALE_AFTER_MS,
+                  stale:
+                    now - (lastSuccess ?? bootedAt) > INGEST_STALE_AFTER_MS,
                 },
               ];
             }),

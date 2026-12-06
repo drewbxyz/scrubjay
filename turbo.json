@@ -5,6 +5,35 @@
     "//#format-and-lint:fix": {
       "cache": false
     },
+    "bot#start": {
+      "cache": false,
+      "dependsOn": ["build"],
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DISCORD_TOKEN",
+        "DISCORD_BOT_TOKEN",
+        "DISCORD_API_BASE_URL",
+        "DISCORD_GATEWAY_URL",
+        "DEVELOPMENT_GUILD_ID",
+        "EBIRD_*",
+        "FILTER_REACTION_THRESHOLD",
+        "PORT",
+        "LOG_LEVEL",
+        "DEBUG",
+        "OTEL_*"
+      ],
+      "persistent": true
+    },
+    "bot#test:e2e": {
+      "cache": false,
+      "dependsOn": ["build"],
+      "passThroughEnv": ["TEST_PG_BASE_URL", "DOCKER_*", "TESTCONTAINERS_*"]
+    },
+    "bot#test:integration": {
+      "cache": false,
+      "dependsOn": ["^build"],
+      "passThroughEnv": ["TEST_PG_BASE_URL", "DOCKER_*", "TESTCONTAINERS_*"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "env": ["DATABASE_URL"],
@@ -16,23 +45,6 @@
     "dev": {
       "cache": false,
       "persistent": true
-    },
-    "bot#start": {
-      "dependsOn": ["build"],
-      "cache": false,
-      "persistent": true,
-      "passThroughEnv": [
-        "DATABASE_URL",
-        "DISCORD_TOKEN",
-        "DISCORD_BOT_TOKEN",
-        "DEVELOPMENT_GUILD_ID",
-        "EBIRD_*",
-        "FILTER_REACTION_THRESHOLD",
-        "PORT",
-        "LOG_LEVEL",
-        "DEBUG",
-        "OTEL_*"
-      ]
     },
     "test": {
       "cache": false,

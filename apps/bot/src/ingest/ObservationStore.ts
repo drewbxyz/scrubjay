@@ -1,7 +1,14 @@
-import { sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { Clock, Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.ts";
-import { locations, observations } from "../db/schema.ts";
+import { lockEBirdRegion } from "../db/EBirdRegionLock.ts";
+import {
+  deliveries,
+  initializedEBirdRegions,
+  locations,
+  observations,
+  channelEBirdSubscriptions as subscriptions,
+} from "../db/schema.ts";
 import type { Observation } from "./Observation.ts";
 
 /**
@@ -27,10 +34,8 @@ function excluded(column: { name: string }) {
 const make = Effect.gen(function* () {
   const db = yield* Database;
 
-  return (batch: Observation[]) =>
+  const save = (region: string, batch: Observation[]) =>
     Effect.gen(function* () {
-      if (batch.length === 0) return;
-
       const locationRows = [
         ...new Map(
           batch.map((data) => [
@@ -68,8 +73,16 @@ const make = Effect.gen(function* () {
       }));
 
       const lastUpdated = new Date(yield* Clock.currentTimeMillis);
-      yield* db.transaction((tx) =>
+      return yield* db.transaction((tx) =>
         Effect.gen(function* () {
+          // An empty successful snapshot also initializes the state.
+          yield* tx.execute(lockEBirdRegion(region));
+          const initialized = yield* tx
+            .insert(initializedEBirdRegions)
+            .values({ stateCode: region })
+            .onConflictDoNothing()
+            .returning({ stateCode: initializedEBirdRegions.stateCode });
+
           for (const rows of chunk(locationRows, CHUNK_SIZE)) {
             yield* tx
               .insert(locations)
@@ -113,9 +126,56 @@ const make = Effect.gen(function* () {
                 target: [observations.speciesCode, observations.subId],
               });
           }
+
+          if (initialized.length === 0) return 0;
+
+          // Publish the initial observations and their suppression together.
+          // This also covers observations already stored before a failed bootstrap.
+          const { rowCount } = yield* tx
+            .insert(deliveries)
+            .select(
+              tx
+                .selectDistinct({
+                  alertId:
+                    sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`.as(
+                      "alert_id",
+                    ),
+                  channelId: subscriptions.channelId,
+                  kind: sql<string>`'ebird'`.as("alert_kind"),
+                  status: sql<"suppressed">`'suppressed'`.as("status"),
+                })
+                .from(observations)
+                .innerJoin(locations, eq(locations.id, observations.locId))
+                .innerJoin(
+                  subscriptions,
+                  and(
+                    eq(subscriptions.stateCode, locations.stateCode),
+                    eq(subscriptions.active, true),
+                    or(
+                      eq(subscriptions.countyCode, locations.countyCode),
+                      eq(subscriptions.countyCode, "*"),
+                    ),
+                  ),
+                )
+                .where(eq(locations.stateCode, region)),
+            )
+            .onConflictDoNothing();
+          return rowCount;
         }),
       );
     });
+
+  const invalidate = (region: string) =>
+    db.transaction((tx) =>
+      Effect.gen(function* () {
+        yield* tx.execute(lockEBirdRegion(region));
+        yield* tx
+          .delete(initializedEBirdRegions)
+          .where(eq(initializedEBirdRegions.stateCode, region));
+      }),
+    );
+
+  return { invalidate, save };
 });
 
 export class ObservationStore extends Context.Service<

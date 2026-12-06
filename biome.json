@@ -13,11 +13,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": [
-      "**",
-      "!apps/bot/drizzle/*/snapshot.json",
-      "!apps/scrubjay-discord/src/drizzle/meta"
-    ]
+    "includes": ["**", "!apps/bot/drizzle/*/snapshot.json"]
   },
   "formatter": {
     "enabled": true,

@@ -1,9 +1,11 @@
-import { and, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, notExists, or, sql } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import { Database } from "../db/Database.js";
+import { lockEBirdChannel, lockEBirdRegion } from "../db/EBirdRegionLock.js";
 import {
   deliveries,
   filteredSpecies,
+  initializedEBirdRegions,
   locations,
   observations,
   channelEBirdSubscriptions as subscriptions,
@@ -58,16 +60,45 @@ export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
 
   return yield* db.transaction((tx) =>
     Effect.gen(function* () {
-      const inserted = yield* tx
+      yield* tx.execute(lockEBirdChannel(channelId));
+      yield* tx.execute(lockEBirdRegion(region.stateCode));
+
+      // The first subscriber after a gap needs a fresh polling baseline.
+      yield* tx.delete(initializedEBirdRegions).where(
+        and(
+          eq(initializedEBirdRegions.stateCode, region.stateCode),
+          notExists(
+            tx
+              .select({ active: sql`1` })
+              .from(subscriptions)
+              .where(
+                and(
+                  eq(subscriptions.stateCode, region.stateCode),
+                  eq(subscriptions.active, true),
+                ),
+              ),
+          ),
+        ),
+      );
+
+      const activated = yield* tx
         .insert(subscriptions)
         .values({ channelId, ...region })
-        .onConflictDoNothing()
+        .onConflictDoUpdate({
+          set: { active: true, lastUpdated: sql`CURRENT_TIMESTAMP` },
+          setWhere: eq(subscriptions.active, false),
+          target: [
+            subscriptions.channelId,
+            subscriptions.stateCode,
+            subscriptions.countyCode,
+          ],
+        })
         .returning({ channelId: subscriptions.channelId });
 
-      if (inserted.length === 0) return false;
+      if (activated.length === 0) return false;
 
-      // Keep the backfill on the server and in the same transaction as the insert.
-      // A unique delivery key protects concurrent or overlapping subscriptions.
+      // Suppress history only for locations newly covered by this subscription.
+      // Existing active coverage must keep its pending alerts.
       yield* tx
         .insert(deliveries)
         .select(
@@ -98,6 +129,23 @@ export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
                   : eq(locations.countyCode, region.countyCode),
                 gt(observations.createdAt, since),
                 isNull(filteredSpecies.channelId),
+                notExists(
+                  tx
+                    .select({ covered: sql`1` })
+                    .from(subscriptions)
+                    .where(
+                      and(
+                        eq(subscriptions.channelId, channelId),
+                        eq(subscriptions.active, true),
+                        eq(subscriptions.stateCode, locations.stateCode),
+                        ne(subscriptions.countyCode, region.countyCode),
+                        or(
+                          eq(subscriptions.countyCode, "*"),
+                          eq(subscriptions.countyCode, locations.countyCode),
+                        ),
+                      ),
+                    ),
+                ),
               ),
             ),
         )
@@ -113,11 +161,16 @@ export const unsubscribe = Effect.fn("Subscriptions.unsubscribe")(function* (
 ) {
   const region = yield* parseRegion(regionCode);
   const db = yield* Database;
-  const rows = yield* db
-    .delete(subscriptions)
-    .where(byKey({ channelId, ...region }))
-    .returning({ channelId: subscriptions.channelId });
-  return rows.length > 0;
+  return yield* db.transaction((tx) =>
+    Effect.gen(function* () {
+      yield* tx.execute(lockEBirdRegion(region.stateCode));
+      const rows = yield* tx
+        .delete(subscriptions)
+        .where(byKey({ channelId, ...region }))
+        .returning({ channelId: subscriptions.channelId });
+      return rows.length > 0;
+    }),
+  );
 });
 
 export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
@@ -137,7 +190,7 @@ export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
     with statistics as (
       select count(*)::int as total
       from ${subscriptions}
-      where ${subscriptions.channelId} = ${channelId}
+      where ${subscriptions.channelId} = ${channelId} and ${subscriptions.active}
     ), page as (
       select total, least(${Math.max(requestedPage, 0)}::bigint, greatest((total - 1) / ${PAGE_SIZE}::int, 0))::int as page
       from statistics
@@ -147,7 +200,7 @@ export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
     left join lateral (
       select ${subscriptions.stateCode}, ${subscriptions.countyCode}
       from ${subscriptions}
-      where ${subscriptions.channelId} = ${channelId}
+      where ${subscriptions.channelId} = ${channelId} and ${subscriptions.active}
       order by ${subscriptions.stateCode}, ${subscriptions.countyCode}
       limit ${PAGE_SIZE} offset page.page * ${PAGE_SIZE}::bigint
     ) page_rows on true
