@@ -19,6 +19,7 @@ import { Database, DatabaseLive } from "../../src/db/Database.js";
 import { AlertQueue, AlertQueueLive } from "../../src/dispatch/AlertQueue.js";
 import { handleFilterReaction } from "../../src/filters/FilterReactions.js";
 import { addChannelFilter } from "../../src/filters/Filters.js";
+import { replaceTaxonomy, Taxonomy } from "../../src/filters/Taxonomy.js";
 import { transformObservations } from "../../src/ingest/Observation.js";
 import {
   ObservationStore,
@@ -42,6 +43,18 @@ import {
 import { observation } from "../support/ebird.ts";
 
 const channelId = "123456789012345678";
+const flycatcher = {
+  category: "species",
+  commonName: "Vermilion Flycatcher",
+  scientificName: "Pyrocephalus rubinus",
+  speciesCode: "verfly",
+};
+const whistlingSwan = {
+  category: "issf",
+  commonName: "Tundra Swan (Whistling)",
+  scientificName: "Cygnus columbianus columbianus",
+  speciesCode: "tunswa1",
+};
 
 describe("Effect subscription operations and Discord interactions", () => {
   let db: TestDb;
@@ -65,13 +78,19 @@ describe("Effect subscription operations and Discord interactions", () => {
       ),
     );
 
-  const savePoll = (subId: string) =>
+  const savePoll = (
+    subId: string,
+    overrides: Partial<ReturnType<typeof observation>> = {},
+  ) =>
     runDatabase(
       ObservationStore.use((store) =>
         store.save(
           "US-CA",
           transformObservations([
-            Schema.decodeUnknownSync(EBirdObservation)(observation(subId)),
+            Schema.decodeUnknownSync(EBirdObservation)({
+              ...observation(subId),
+              ...overrides,
+            }),
           ]),
         ),
       ).pipe(Effect.provide(ObservationStoreLive)),
@@ -89,7 +108,12 @@ describe("Effect subscription operations and Discord interactions", () => {
   const getMessage = vi.fn((_channel, _id) =>
     Effect.succeed({
       author: { id: "bot-id" },
-      embeds: [{ title: "Vermilion Flycatcher - Santa Clara" }],
+      embeds: [
+        {
+          title: "Vermilion Flycatcher - Santa Clara",
+          url: "https://ebird.org/checklist/S001",
+        },
+      ],
       reactions: [{ count: 3, emoji: { name: "👎" } }],
     }),
   );
@@ -114,6 +138,13 @@ describe("Effect subscription operations and Discord interactions", () => {
         ...interaction,
       } as unknown as Discord.APIInteraction).pipe(
         Effect.provideService(DiscordREST, rest),
+        Effect.provideService(Taxonomy, {
+          entries: () =>
+            new Map([
+              ["verfly", flycatcher],
+              ["tunswa1", whistlingSwan],
+            ]),
+        }),
       ),
       allowedStates,
     );
@@ -568,6 +599,278 @@ describe("Effect subscription operations and Discord interactions", () => {
     });
   });
 
+  it("migrates exact legacy names, drops confirmed renames, and preserves ambiguous or unknown names", async () => {
+    await seedLocation(db);
+    await seedObservation(db, { comName: "Old Flycatcher" });
+    await seedObservation(db, {
+      comName: "Shared Name",
+      speciesCode: "sharedold",
+      subId: "S002",
+    });
+    for (const commonName of [
+      "Northern Cardinal",
+      "Old Flycatcher",
+      "Shared Name",
+      "Unknown Name",
+    ]) {
+      await seedFilter(db, { channelId, commonName });
+    }
+
+    const rows = [
+      flycatcher,
+      { ...flycatcher, commonName: "Northern Cardinal", speciesCode: "norcar" },
+      { ...flycatcher, commonName: "Shared Name", speciesCode: "sharednew" },
+    ];
+    await runDatabase(replaceTaxonomy(rows, new Date()));
+    await runDatabase(replaceTaxonomy(rows, new Date()));
+    await expect(
+      runDatabase(replaceTaxonomy([flycatcher, flycatcher], new Date())),
+    ).rejects.toThrow();
+    expect(
+      (await pool.query("select count(*)::int from ebird_taxonomy")).rows,
+    ).toEqual([{ count: 3 }]);
+
+    expect(
+      (
+        await pool.query(
+          "select common_name, species_code from filtered_species order by common_name",
+        )
+      ).rows,
+    ).toEqual([
+      { common_name: "Northern Cardinal", species_code: "norcar" },
+      { common_name: "Shared Name", species_code: null },
+      { common_name: "Unknown Name", species_code: null },
+    ]);
+  });
+
+  it("suggests a subspecies by scientific name and filters only that eBird taxon", async () => {
+    const filter = (action: string, value = "", autocomplete = false) =>
+      runInteraction({
+        data: {
+          name: "filter",
+          options: [
+            {
+              name: action,
+              options:
+                action === "list"
+                  ? []
+                  : [
+                      {
+                        focused: autocomplete,
+                        name: "species",
+                        type: 3,
+                        value,
+                      },
+                    ],
+              type: 1,
+            },
+          ],
+          type: 1,
+        },
+        type: autocomplete ? 4 : 2,
+      });
+    await seedSubscription(db, { channelId });
+
+    await filter("add", "Cygnus columbianus columbianus", true);
+    expect(acknowledgements.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        data: {
+          choices: [
+            {
+              name: "Tundra Swan (Whistling) (tunswa1) · Subspecies",
+              value: "tunswa1",
+            },
+          ],
+        },
+      },
+    });
+    await filter("add", "tunswa1");
+    await savePoll("whistling", {
+      comName: whistlingSwan.commonName,
+      sciName: whistlingSwan.scientificName,
+      speciesCode: whistlingSwan.speciesCode,
+    });
+    await savePoll("species", {
+      comName: "Tundra Swan",
+      speciesCode: "tunswa",
+    });
+    await savePoll("bewicks", {
+      comName: "Tundra Swan (Bewick's)",
+      speciesCode: "bewswa1",
+    });
+    expect(
+      (await pendingAlerts()).map(({ speciesCode }) => speciesCode).sort(),
+    ).toEqual(["bewswa1", "tunswa"]);
+
+    await filter("list");
+    expect(edits.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        embeds: [{ description: "• Tundra Swan (Whistling) · Subspecies" }],
+      },
+    });
+    await filter("remove", "", true);
+    expect(acknowledgements.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        data: {
+          choices: [
+            {
+              name: "Tundra Swan (Whistling) (tunswa1) · Subspecies",
+              value: expect.stringMatching(/^filter:/),
+            },
+          ],
+        },
+      },
+    });
+    await filter("remove", "tunswa1");
+    await savePoll("new-whistling", {
+      comName: whistlingSwan.commonName,
+      speciesCode: whistlingSwan.speciesCode,
+    });
+    expect((await pendingAlerts()).map(({ subId }) => subId).sort()).toEqual([
+      "bewicks",
+      "new-whistling",
+      "species",
+    ]);
+  });
+
+  it("paginates the private filter list and clamps stale page requests", async () => {
+    for (let n = 1; n <= 11; n += 1) {
+      await seedFilter(db, {
+        channelId,
+        commonName: `Species ${String(n).padStart(2, "0")}`,
+        speciesCode: `code${n}`,
+      });
+    }
+    await runInteraction({
+      data: { name: "filter", options: [{ name: "list", type: 1 }], type: 1 },
+      type: 2,
+    });
+    expect(acknowledgements.mock.lastCall?.[2]).toMatchObject({
+      payload: { data: { flags: 64 }, type: 5 },
+    });
+    expect(edits.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        components: [{ components: [{ disabled: true }, { disabled: false }] }],
+        embeds: [{ footer: { text: "1–10 of 11 · Use /filter remove" } }],
+      },
+    });
+    await runInteraction({
+      data: { component_type: 2, custom_id: "filter/list/nav/99" },
+      type: 3,
+    });
+    expect(edits.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        components: [{ components: [{ disabled: false }, { disabled: true }] }],
+        embeds: [
+          {
+            description: "• Species 11",
+            footer: { text: "11 of 11 · Use /filter remove" },
+          },
+        ],
+      },
+    });
+  });
+
+  it("adds and lists code-keyed filters, suggests only channel filters, and removes without replay", async () => {
+    const filter = (
+      action: string,
+      value = "",
+      autocomplete = false,
+      permissions = "8",
+    ) =>
+      runInteraction({
+        data: {
+          name: "filter",
+          options: [
+            {
+              name: action,
+              options:
+                action === "list"
+                  ? []
+                  : [
+                      {
+                        focused: autocomplete,
+                        name: "species",
+                        type: 3,
+                        value,
+                      },
+                    ],
+              type: 1,
+            },
+          ],
+          type: 1,
+        },
+        member: { permissions },
+        type: autocomplete ? 4 : 2,
+      });
+    await seedLocation(db);
+    await seedSubscription(db, { channelId });
+    await seedObservation(db, { comName: "Renamed Flycatcher" });
+    await seedFilter(db, {
+      channelId: "other-channel",
+      commonName: "Northern Cardinal",
+    });
+    await seedFilter(db, { channelId, commonName: "Old Name" });
+
+    await filter("add", "pyrocephalus", true);
+    expect(acknowledgements.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        data: {
+          choices: [{ name: "Vermilion Flycatcher (verfly)", value: "verfly" }],
+        },
+      },
+    });
+    await filter("add", "verfly", false, "0");
+    expect((await pendingAlerts()).map(({ subId }) => subId)).toEqual(["S001"]);
+    await filter("add", "verfly");
+    expect(edits.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        content:
+          "Now filtering alerts for Vermilion Flycatcher (verfly) in this channel.",
+      },
+    });
+    expect(await pendingAlerts()).toEqual([]);
+
+    await filter("list");
+    expect(edits.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        components: [],
+        embeds: [
+          {
+            description:
+              "• Old Name · Legacy name filter\n• Vermilion Flycatcher",
+            footer: { text: "2 filters · Use /filter remove" },
+            title: "Channel filters",
+          },
+        ],
+      },
+    });
+
+    await filter("remove", "", true);
+    expect(acknowledgements.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        data: {
+          choices: [
+            { name: "Old Name", value: expect.stringMatching(/^filter:\d+$/) },
+            {
+              name: "Vermilion Flycatcher (verfly)",
+              value: expect.stringMatching(/^filter:\d+$/),
+            },
+          ],
+        },
+      },
+    });
+    await filter("remove", "verfly");
+    expect(edits.mock.lastCall?.[2]).toMatchObject({
+      payload: {
+        content:
+          "Resumed alerts for Vermilion Flycatcher (verfly) in this channel.",
+      },
+    });
+    await seedObservation(db, { subId: "S003" });
+    expect((await pendingAlerts()).map(({ subId }) => subId)).toEqual(["S003"]);
+  });
+
   it("adds a thumbs-down filter only when the threshold is met and is idempotent", async () => {
     const reaction = {
       channel_id: channelId,
@@ -579,6 +882,7 @@ describe("Effect subscription operations and Discord interactions", () => {
       runDatabase(
         handleFilterReaction("bot-id", threshold, event).pipe(
           Effect.provideService(DiscordREST, rest),
+          Effect.provideService(Taxonomy, { entries: () => new Map() }),
         ),
       );
 
@@ -593,10 +897,17 @@ describe("Effect subscription operations and Discord interactions", () => {
     await vote(3);
     expect(getMessage).not.toHaveBeenCalled();
     await seedSubscription(db, { channelId });
+    await seedLocation(db);
+    await seedObservation(db);
     getMessage.mockReturnValueOnce(
       Effect.succeed({
         author: { id: "another-bot" },
-        embeds: [{ title: "Unrelated species" }],
+        embeds: [
+          {
+            title: "Unrelated species",
+            url: "https://ebird.org/checklist/S001",
+          },
+        ],
         reactions: [{ count: 4, emoji: { name: "👎" } }],
       }),
     );
@@ -607,8 +918,61 @@ describe("Effect subscription operations and Discord interactions", () => {
     await vote(3);
     await vote(3);
     expect(await filters()).toEqual([{ commonName: "Vermilion Flycatcher" }]);
-    expect(
-      await runDatabase(addChannelFilter(channelId, "Vermilion Flycatcher")),
-    ).toBe(false);
+    expect(await runDatabase(addChannelFilter(channelId, flycatcher))).toBe(
+      false,
+    );
+  });
+
+  it.each([
+    {
+      catalog: [],
+      expected: "verfly",
+      footer: { text: "eBird taxon: verfly" },
+    },
+    { catalog: [flycatcher], expected: "verfly", footer: undefined },
+    {
+      catalog: [flycatcher, { ...flycatcher, speciesCode: "other" }],
+      expected: undefined,
+      footer: undefined,
+    },
+  ])("resolves reactions after observation retention with footer $footer and expected code $expected", async ({
+    footer,
+    catalog,
+    expected,
+  }) => {
+    await seedSubscription(db, { channelId });
+    getMessage.mockImplementationOnce(() =>
+      Effect.succeed({
+        author: { id: "bot-id" },
+        embeds: [
+          {
+            footer,
+            title: "Vermilion Flycatcher - Santa Clara",
+            url: "https://ebird.org/checklist/S001",
+          },
+        ],
+        reactions: [{ count: 3, emoji: { name: "👎" } }],
+      }),
+    );
+    const reaction = {
+      channel_id: channelId,
+      emoji: { name: "👎" },
+      member: { user: { bot: false } },
+      message_id: "message-id",
+    } as Discord.GatewayMessageReactionAddDispatchData;
+    await runDatabase(
+      handleFilterReaction("bot-id", 3, reaction).pipe(
+        Effect.provideService(DiscordREST, rest),
+        Effect.provideService(Taxonomy, {
+          entries: () =>
+            new Map(catalog.map((taxon) => [taxon.speciesCode, taxon])),
+        }),
+      ),
+    );
+    const { rows } = await pool.query(
+      "select species_code from filtered_species where channel_id = $1",
+      [channelId],
+    );
+    expect(rows).toEqual(expected ? [{ species_code: expected }] : []);
   });
 });

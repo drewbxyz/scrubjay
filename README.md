@@ -88,4 +88,5 @@ The automated database suites need no Discord or eBird credentials. They create 
 ## Notes
 
 - Use `/subscription add` in a Discord channel to search by U.S. county or state name, or enter an eBird region code. ScrubJay searches a bundled region catalog for suggestions. Ingest polls each allowed state with an active subscription.
+- Use `/filter add`, `/filter remove`, and `/filter list` to manage species filters in the current channel. ScrubJay downloads the [eBird taxonomy](https://science.ebird.org/en/use-ebird-data/the-ebird-taxonomy/) without an API key and refreshes its Postgres cache every 30 days. Autocomplete searches locally and includes eBird-reportable subspecies and subspecies groups. A filter matches the code reported on the observation, so filtering one subspecies still allows alerts for its parent species and sibling subspecies. Existing name filters convert when the name has one current species code. Filters with a confirmed outdated name are dropped, and other unresolved names remain visible and removable.
 - Formatting and linting: `pnpm format-and-lint`. Build tasks are coordinated by Turbo.

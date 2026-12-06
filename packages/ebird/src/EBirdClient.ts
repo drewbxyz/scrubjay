@@ -11,6 +11,13 @@ import {
 import { EBirdObservation } from "./Observation.js";
 
 const decodeObservation = Schema.decodeUnknownResult(EBirdObservation);
+const Taxon = Schema.Struct({
+  category: Schema.NonEmptyString,
+  comName: Schema.NonEmptyString,
+  sciName: Schema.NonEmptyString,
+  speciesCode: Schema.NonEmptyString,
+});
+const decodeTaxonomy = Schema.decodeUnknownSync(Schema.Array(Taxon));
 
 const make = Effect.gen(function* () {
   const baseUrl = yield* Config.String("EBIRD_BASE_URL").pipe(
@@ -81,7 +88,23 @@ const make = Effect.gen(function* () {
       );
     });
 
-  return { recentNotable };
+  const taxonomy = Effect.tryPromise(async (signal) => {
+    const url = new URL("/v2/ref/taxonomy/ebird?fmt=json", baseUrl);
+    const response = await fetch(url, { signal });
+    if (!response.ok) {
+      throw new Error(`eBird taxonomy returned HTTP ${response.status}`);
+    }
+    const rows = decodeTaxonomy(await response.json());
+    if (
+      rows.length === 0 ||
+      new Set(rows.map(({ speciesCode }) => speciesCode)).size !== rows.length
+    ) {
+      throw new Error("eBird taxonomy is empty or contains duplicate codes");
+    }
+    return rows;
+  }).pipe(Effect.timeout("30 seconds"));
+
+  return { recentNotable, taxonomy };
 });
 
 export class EBirdClient extends Context.Service<

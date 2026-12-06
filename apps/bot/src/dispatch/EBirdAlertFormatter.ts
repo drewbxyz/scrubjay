@@ -2,6 +2,14 @@ import type { Discord } from "dfx";
 
 import type { PendingEBirdAlert } from "./AlertQueue.js";
 
+const TAXON_FOOTER_PREFIX = "eBird taxon: ";
+
+export function alertSpeciesCode(footer: string | undefined) {
+  if (!footer?.startsWith(TAXON_FOOTER_PREFIX)) return undefined;
+  const code = footer.slice(TAXON_FOOTER_PREFIX.length);
+  return /^[a-z0-9-]+$/.test(code) ? code : undefined;
+}
+
 const reportTime = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
   hour: "numeric",
@@ -95,6 +103,7 @@ function buildEBirdAlertEmbed(alerts: AlertGroup): Discord.RichEmbed {
     color: confirmed ? 0x2ecc71 : 0xf1c40f,
     description: `${locationText}\nLatest report: ${reportTime.format(stats.latestReport)}`,
     fields: [{ name: "Details", value: reportText }],
+    footer: { text: `${TAXON_FOOTER_PREFIX}${alerts[0].speciesCode}` },
     title: `${alerts[0].comName} - ${alerts[0].county}`,
     url: `https://ebird.org/checklist/${alerts[0].subId}`,
   };

@@ -1,6 +1,36 @@
 import { type Discord, DiscordREST } from "dfx";
+import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
+import { Database } from "../db/Database.js";
+import { observations } from "../db/schema.js";
+import { alertSpeciesCode } from "../dispatch/EBirdAlertFormatter.js";
 import { addChannelFilter, isChannelFilterable } from "./Filters.js";
+import { Taxonomy } from "./Taxonomy.js";
+
+const resolveLegacyAlertCode = Effect.fnUntraced(function* (
+  subId: string,
+  commonName: string,
+) {
+  const db = yield* Database;
+  const matches = yield* db
+    .select({ speciesCode: observations.speciesCode })
+    .from(observations)
+    .where(
+      and(eq(observations.subId, subId), eq(observations.comName, commonName)),
+    )
+    .limit(2);
+  if (matches.length > 0)
+    return matches.length === 1 ? matches[0]?.speciesCode : undefined;
+
+  const taxonomy = yield* Taxonomy;
+  let code: string | undefined;
+  for (const taxon of taxonomy.entries().values()) {
+    if (taxon.commonName !== commonName) continue;
+    if (code !== undefined) return undefined;
+    code = taxon.speciesCode;
+  }
+  return code;
+});
 
 export const handleFilterReaction = (
   botId: string,
@@ -31,14 +61,26 @@ export const handleFilterReaction = (
         "Filter vote added, but count is below threshold",
       );
     }
-    const title = message.embeds[0]?.title;
-    if (!title) return;
+    const embed = message.embeds[0];
+    const title = embed?.title;
+    const subId = /^https:\/\/ebird\.org\/checklist\/(\w+)$/.exec(
+      embed?.url ?? "",
+    )?.[1];
+    if (!title || !subId) return;
 
     const boundary = title.lastIndexOf(" - ");
     const commonName = boundary === -1 ? title : title.slice(0, boundary);
     if (!commonName) return;
 
-    const added = yield* addChannelFilter(reaction.channel_id, commonName);
+    const speciesCode =
+      alertSpeciesCode(embed.footer?.text) ??
+      (yield* resolveLegacyAlertCode(subId, commonName));
+    if (!speciesCode) return;
+
+    const added = yield* addChannelFilter(reaction.channel_id, {
+      commonName,
+      speciesCode,
+    });
     if (added) {
       yield* Effect.logInfo("Filter added", {
         channelId: reaction.channel_id,

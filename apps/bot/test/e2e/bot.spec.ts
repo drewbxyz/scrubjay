@@ -42,6 +42,24 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
       request.headers["x-ebirdapitoken"] === ebirdToken
     ) {
       reply = [observation("startup")];
+    } else if (
+      path === "/v2/ref/taxonomy/ebird?fmt=json" &&
+      !request.headers["x-ebirdapitoken"]
+    ) {
+      reply = [
+        {
+          category: "species",
+          comName: "Northern Cardinal",
+          sciName: "Cardinalis cardinalis",
+          speciesCode: "norcar",
+        },
+        {
+          category: "species",
+          comName: "Vermilion Flycatcher",
+          sciName: "Pyrocephalus rubinus",
+          speciesCode: "verfly",
+        },
+      ];
     } else if (request.headers.authorization === `Bot ${token}`) {
       switch (`${method} ${path}`) {
         case "GET /api/v10/gateway/bot":
@@ -65,7 +83,12 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
         case `GET /api/v10/channels/${channelId}/messages/fixture-message`:
           reply = {
             author: { id: applicationId },
-            embeds: [{ title: "Vermilion Flycatcher - Santa Clara" }],
+            embeds: [
+              {
+                title: "Vermilion Flycatcher - Santa Clara",
+                url: "https://ebird.org/checklist/startup",
+              },
+            ],
             reactions: [{ count: 3, emoji: { id: null, name: "👎" } }],
           };
           break;
@@ -126,6 +149,10 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
         [migration.hash, migration.folderMillis],
       );
     }
+    await pool.query(
+      "insert into filtered_species (channel_id, common_name) values ($1, $2)",
+      [channelId, "Northern Cardinal"],
+    );
     await seedSubscription(db, { channelId, countyCode: "*" });
     await seedSubscription(db, {
       channelId: "existing-pa-channel",
@@ -274,11 +301,20 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
         expect(
           (
             await pool.query(
-              "select channel_id, common_name from filtered_species",
+              "select channel_id, common_name, species_code from filtered_species order by common_name",
             )
           ).rows,
         ).toEqual([
-          { channel_id: channelId, common_name: "Vermilion Flycatcher" },
+          {
+            channel_id: channelId,
+            common_name: "Northern Cardinal",
+            species_code: "norcar",
+          },
+          {
+            channel_id: channelId,
+            common_name: "Vermilion Flycatcher",
+            species_code: "verfly",
+          },
         ]);
       },
       { timeout: 5_000 },
@@ -355,10 +391,12 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
     expect(await choicesFor("fixture-outside-allowlist")).toEqual([]);
     subscriptionInteraction(4, "fixture-denied", "santa clara ca", "0");
     expect(await choicesFor("fixture-denied")).toEqual([]);
-    expect(received.filter(({ path }) => path?.startsWith("/v2/"))).toEqual([
-      expect.objectContaining({
-        path: "/v2/data/obs/US-CA/recent/notable?back=7&detail=full",
-      }),
+    const ebirdRequests = received
+      .flatMap(({ path }) => (path?.startsWith("/v2/") ? [path] : []))
+      .sort();
+    expect(ebirdRequests).toEqual([
+      "/v2/data/obs/US-CA/recent/notable?back=7&detail=full",
+      "/v2/ref/taxonomy/ebird?fmt=json",
     ]);
 
     subscriptionInteraction(2, "fixture-add-county", county?.value ?? "");

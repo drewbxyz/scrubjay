@@ -57,6 +57,7 @@ it("groups alerts by channel, species, and location while keeping private locati
                 "👥 2 new report(s); confirmed at location in the last week\n📷 4 photo(s) • 🔊 2 audio • 🎥 6 video(s)",
             },
           ],
+          footer: { text: "eBird taxon: verfly" },
           title: "Vermilion Flycatcher - Santa Clara",
           url: "https://ebird.org/checklist/S001",
         },
