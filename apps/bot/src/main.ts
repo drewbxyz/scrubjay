@@ -16,6 +16,7 @@ import {
 } from "effect";
 import { BotLive } from "./Bot.ts";
 import { DatabaseLive } from "./db/Database.ts";
+import { migrateDatabase } from "./db/migrate.ts";
 
 const levels = {
   debug: "Debug",
@@ -59,7 +60,9 @@ const DotEnvLive = ConfigProvider.layerAdd(
 ).pipe(Layer.provide(NodeFileSystem.layer));
 
 const MainLive = BotLive.pipe(
-  Layer.provide([DatabaseLive, DiscordGatewayLayer, ServerLive]),
+  Layer.provide([DiscordGatewayLayer, ServerLive]),
+  Layer.provide(Layer.effectDiscard(migrateDatabase)),
+  Layer.provide(DatabaseLive),
   Layer.provide(Otel.layer("scrubjay-discord")),
   Layer.provide([LogLevelLive, Logger.layer([Logger.consoleJson])]),
   Layer.provide(DotEnvLive),

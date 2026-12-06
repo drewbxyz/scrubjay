@@ -36,7 +36,6 @@ cp apps/bot/.env.example apps/bot/.env
 Set a development bot token in `apps/bot/.env`. Set `DEVELOPMENT_GUILD_ID` to register slash commands in your test server. Without it, commands are registered globally for that Discord application.
 
 ```sh
-pnpm --filter bot db:migrate
 pnpm dev
 ```
 
@@ -52,7 +51,7 @@ The bot ingests and suppresses historical alerts before starting dispatch. To us
 
 The Effect bot uses the schema in `apps/bot/src/db/schema.ts` and the migration history in `apps/bot/drizzle`. Run `pnpm --filter bot db:generate` after schema changes and `pnpm --filter bot db:check` to check migration history.
 
-Point `DATABASE_URL` at the Effect bot’s own database. For local development, the example uses the Postgres service from Docker Compose.
+Startup applies pending migrations to the database at `DATABASE_URL` before connecting to Discord or starting workers. For local development, the example uses the Postgres service from Docker Compose.
 
 The bot serves `GET /health` and manages channel subscriptions and filters through Discord. Optional telemetry export is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
 
@@ -60,12 +59,11 @@ The Effect bot polls eBird every 15 minutes by default. For one-minute test poll
 
 ## Deploying the Effect bot
 
-Changesets releases publish versioned images to `ghcr.io/drewbxyz/scrubjay-discord`. Use the same image tag for the migration job and bot service. Supply a production `DATABASE_URL`, `DISCORD_TOKEN`, and `EBIRD_TOKEN` through your deployment environment. The database host must be reachable from the container. Leave `EBIRD_BASE_URL` unset to use live eBird.
+Changesets releases publish versioned images to `ghcr.io/drewbxyz/scrubjay-discord`. Supply a production `DATABASE_URL`, `DISCORD_TOKEN`, and `EBIRD_TOKEN` through your deployment environment. The database host must be reachable from the container. Leave `EBIRD_BASE_URL` unset to use live eBird.
 
-Run the migration job once and wait for it to exit successfully before starting the service. For example, with the variables exported in your shell and `IMAGE` set to the released image and tag:
+For a cutover from Nest, stop the old bot and start one instance of the new image with the existing production database URL. Its database role needs permission to apply migrations. A migration failure exits startup so you can correct the cause and retry. With the variables exported and `IMAGE` set to the released tag:
 
 ```sh
-docker run --rm -e DATABASE_URL "$IMAGE" node dist/db/migrate.js
 docker run -d --name scrubjay-bot --restart unless-stopped \
   -e DATABASE_URL -e DISCORD_TOKEN -e EBIRD_TOKEN \
   -p 127.0.0.1:3000:3000 "$IMAGE"

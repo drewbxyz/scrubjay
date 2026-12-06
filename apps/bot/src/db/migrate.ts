@@ -8,8 +8,10 @@ const migrationsFolder = fileURLToPath(
   new URL("../../drizzle/", import.meta.url),
 );
 
-NodeRuntime.runMain(
-  Database.use((database) => migrate(database, { migrationsFolder })).pipe(
-    Effect.provide(DatabaseLive),
-  ),
+export const migrateDatabase = Database.use((db) =>
+  migrate(db, { migrationsFolder }),
 );
+
+if (import.meta.main) {
+  NodeRuntime.runMain(migrateDatabase.pipe(Effect.provide(DatabaseLive)));
+}

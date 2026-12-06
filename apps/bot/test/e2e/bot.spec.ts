@@ -2,7 +2,9 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import { expect, it, vi } from "vitest";
 import { type WebSocket, WebSocketServer } from "ws";
 import { createTestDb, seedSubscription } from "../support/db.ts";
@@ -14,7 +16,7 @@ const guildId = "345678901234567890";
 const token = "fixture-discord-token";
 const ebirdToken = "fixture-ebird-token";
 
-it("boots the compiled bot, suppresses startup observations, handles Discord events, and shuts down", async () => {
+it("upgrades the Nest database on startup, suppresses startup observations, handles Discord events, and shuts down", async () => {
   const { db, pool } = await createTestDb({ migrated: false });
   const received: { method?: string; path?: string; body: unknown }[] = [];
   const unexpected: string[] = [];
@@ -101,15 +103,23 @@ it("boots the compiled bot, suppresses startup observations, handles Discord eve
   let child: ReturnType<typeof spawn> | undefined;
   let closed: Promise<unknown[]> | undefined;
   try {
-    await promisify(execFile)(
-      process.execPath,
-      ["--enable-source-maps", "dist/db/migrate.js"],
-      {
-        cwd: new URL("../../", import.meta.url),
-        env: { DATABASE_URL: pool.options.connectionString },
-        timeout: 10_000,
-      },
-    );
+    // The Nest release applied the first seven migrations using the old journal format.
+    await pool.query(`
+      CREATE SCHEMA drizzle;
+      CREATE TABLE drizzle.__drizzle_migrations (id serial PRIMARY KEY, hash text NOT NULL, created_at bigint)
+    `);
+    const migrations = readMigrationFiles({
+      migrationsFolder: fileURLToPath(
+        new URL("../../drizzle/", import.meta.url),
+      ),
+    });
+    for (const migration of migrations.slice(0, 7)) {
+      for (const statement of migration.sql) await pool.query(statement);
+      await pool.query(
+        "INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES ($1, $2)",
+        [migration.hash, migration.folderMillis],
+      );
+    }
     await seedSubscription(db, { channelId, countyCode: "*" });
     await once(server.listen(0, "127.0.0.1"), "listening");
     const address = server.address();
@@ -250,6 +260,12 @@ it("boots the compiled bot, suppresses startup observations, handles Discord eve
       { timeout: 5_000 },
     );
 
+    const journal = await pool.query(
+      "SELECT name FROM drizzle.__drizzle_migrations ORDER BY id",
+    );
+    expect(journal.rows.map(({ name }) => name)).toEqual(
+      migrations.map((migration) => migration.name),
+    );
     expect(unexpected).toEqual([]);
     expect(child.kill("SIGTERM")).toBe(true);
     await vi.waitFor(
@@ -270,6 +286,46 @@ it("boots the compiled bot, suppresses startup observations, handles Discord eve
     if (server.listening) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    await pool.end();
+  }
+});
+
+it("exits on a migration failure before contacting Discord or eBird", async () => {
+  const { pool } = await createTestDb({ migrated: false });
+  const requests: string[] = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url ?? "");
+    response.writeHead(503).end();
+  });
+  try {
+    await pool.query(
+      "CREATE TABLE initialized_ebird_regions (state_code text PRIMARY KEY)",
+    );
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing fixture address");
+    const fixtureUrl = `http://127.0.0.1:${address.port}`;
+    await expect(
+      promisify(execFile)(process.execPath, ["../../dist/main.js"], {
+        cwd: new URL(".", import.meta.url),
+        env: {
+          DATABASE_URL: pool.options.connectionString,
+          DISCORD_API_BASE_URL: fixtureUrl,
+          DISCORD_BOT_TOKEN: token,
+          EBIRD_BASE_URL: fixtureUrl,
+          EBIRD_TOKEN: ebirdToken,
+          PORT: "0",
+        },
+        timeout: 10_000,
+      }),
+    ).rejects.toMatchObject({
+      code: 1,
+      stdout: expect.stringContaining("initialized_ebird_regions"),
+    });
+    expect(requests).toEqual([]);
+  } finally {
+    server.close();
     await pool.end();
   }
 });
