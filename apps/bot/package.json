@@ -1,0 +1,25 @@
+{
+  "name": "bot",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "start": "node --enable-source-maps dist/main.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@scrubjay/discord": "workspace:*",
+    "dfx": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@scrubjay/typescript-config": "workspace:*",
+    "typescript": "^5.9.3"
+  }
+}
