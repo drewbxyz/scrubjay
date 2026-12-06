@@ -29,6 +29,7 @@ const regions = catalog.states
       })),
     ].map(({ label, name, value }) => ({
       choice: { name: label, value },
+      name,
       normalizedCode: normalize(value),
       normalizedName: normalize(name),
       stateCode: state.code,
@@ -39,15 +40,20 @@ const regions = catalog.states
   })
   .sort((a, b) => a.choice.name.localeCompare(b.choice.name));
 
-const labelsByCode = new Map(
-  regions.map(({ choice }) => [choice.value, choice.name]),
+const regionsByCode = new Map(
+  regions.map((region) => [region.choice.value, region]),
 );
 
 const CHOICE_LIMIT = 25;
 
 export function subscriptionRegionLabel(regionCode: string) {
   const code = regionCode.trim().toUpperCase();
-  return labelsByCode.get(code) ?? code;
+  return regionsByCode.get(code)?.choice.name ?? code;
+}
+
+export function subscriptionRegionName(regionCode: string) {
+  const code = regionCode.trim().toUpperCase();
+  return regionsByCode.get(code)?.name ?? code;
 }
 
 export function suggestSubscriptionRegions(

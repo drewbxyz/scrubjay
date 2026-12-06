@@ -288,6 +288,106 @@ describe("Effect subscription operations and Discord interactions", () => {
     });
   });
 
+  it("groups subscriptions by state and keeps manual codes removable on later pages", async () => {
+    await seedSubscription(db, { channelId, countyCode: "*" });
+    await seedSubscription(db, { channelId });
+    for (let index = 1; index <= 8; index++) {
+      await seedSubscription(db, {
+        channelId,
+        countyCode: `US-NC-${String(index * 2 - 1).padStart(3, "0")}`,
+        stateCode: "US-NC",
+      });
+    }
+    await seedSubscription(db, {
+      channelId,
+      countyCode: "US-OR-999",
+      stateCode: "US-OR",
+    });
+
+    await runInteraction({
+      data: {
+        name: "subscription",
+        options: [{ name: "list", type: 1 }],
+        type: 1,
+      },
+      type: 2,
+    });
+    expect(edits.mock.lastCall?.[2].payload).toMatchObject({
+      components: [
+        {
+          components: [
+            {
+              custom_id: "subscription/list/remove/0",
+              options: expect.arrayContaining([
+                { label: "California — all counties", value: "US-CA" },
+                { label: "Santa Clara, CA", value: "US-CA-085" },
+              ]),
+            },
+          ],
+        },
+        {
+          components: [
+            { disabled: true },
+            { custom_id: "subscription/list/nav/1", disabled: false },
+          ],
+        },
+      ],
+      embeds: [
+        {
+          fields: expect.arrayContaining([
+            { name: "California", value: "• All counties\n• Santa Clara" },
+            expect.objectContaining({ name: "North Carolina" }),
+          ]),
+          footer: { text: "1–10 of 11 subscriptions" },
+        },
+      ],
+    });
+
+    await runInteraction({
+      data: { component_type: 2, custom_id: "subscription/list/nav/1" },
+      type: 3,
+    });
+    expect(edits.mock.lastCall?.[2].payload).toMatchObject({
+      components: [
+        {
+          components: [
+            {
+              custom_id: "subscription/list/remove/1",
+              options: [{ label: "US-OR-999", value: "US-OR-999" }],
+            },
+          ],
+        },
+        {
+          components: [
+            { custom_id: "subscription/list/nav/0", disabled: false },
+            { disabled: true },
+          ],
+        },
+      ],
+      embeds: [
+        {
+          fields: [{ name: "Oregon", value: "• US-OR-999" }],
+          footer: { text: "11 of 11 subscriptions" },
+        },
+      ],
+    });
+
+    await runInteraction({
+      data: {
+        component_type: 3,
+        custom_id: "subscription/list/remove/1",
+        values: ["US-OR-999"],
+      },
+      type: 3,
+    });
+    expect(edits.mock.lastCall?.[2].payload).toMatchObject({
+      components: [
+        { components: [{ custom_id: "subscription/list/remove/0" }] },
+      ],
+      embeds: [{ footer: { text: "10 subscriptions" } }],
+    });
+  });
+
   it("denies unauthorized subscription slash and component actions", async () => {
     await seedSubscription(db, { channelId });
     await runInteraction({
@@ -359,7 +459,12 @@ describe("Effect subscription operations and Discord interactions", () => {
     expect(acknowledgements.mock.calls[1]?.[2].payload).toEqual({ type: 6 });
     expect(edits.mock.calls[1]?.[2].payload).toMatchObject({
       components: [],
-      embeds: [{ description: "No subscriptions in this channel." }],
+      embeds: [
+        {
+          description:
+            "This channel has no subscriptions yet. Use `/subscription add` to choose a region.",
+        },
+      ],
     });
   });
 
