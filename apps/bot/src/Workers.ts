@@ -1,11 +1,12 @@
 import { Context, Effect, Layer, Metric, Schedule, Semaphore } from "effect";
 import { alertOutcomes } from "./dispatch/AlertMetrics.ts";
-import { AlertQueue, AlertQueueLive } from "./dispatch/AlertQueue.ts";
+import { AlertQueue } from "./dispatch/AlertQueue.ts";
 import {
   DispatchWorker,
   DispatchWorkerLive,
 } from "./dispatch/DispatchWorker.ts";
 import { Ingest, IngestLive } from "./ingest/Ingest.ts";
+import { withJobTelemetry } from "./JobTelemetry.ts";
 import { Retention, RetentionLive } from "./Retention.ts";
 
 const suppressedAlerts = Metric.withAttributes(alertOutcomes, {
@@ -39,7 +40,7 @@ const make = Effect.gen(function* () {
   const ingest = ingestLock.withPermits(1)(
     ingestRegions.pipe(
       Effect.andThen(dispatch.wake),
-      Effect.withSpan("Workers.ingest"),
+      withJobTelemetry("ingest"),
     ),
   );
 
@@ -54,7 +55,7 @@ const make = Effect.gen(function* () {
   );
   yield* Effect.forkScoped(
     prune.pipe(
-      Effect.withSpan("Workers.retention"),
+      withJobTelemetry("retention"),
       Effect.catch((error) =>
         Effect.logError("eBird retention tick failed", error),
       ),
@@ -74,5 +75,5 @@ export class Workers extends Context.Service<
 export const WorkersLive = Layer.effect(Workers, make).pipe(
   // A suppression failure aborts acquisition before dispatch is forked.
   Layer.provide(DispatchWorkerLive.pipe(Layer.provide(BootstrapLive))),
-  Layer.provide([AlertQueueLive, IngestLive, RetentionLive]),
+  Layer.provide([IngestLive, RetentionLive]),
 );

@@ -1,4 +1,6 @@
 import { Clock, Context, Effect, Layer, Metric, Queue } from "effect";
+import { HealthState } from "../health/HealthState.ts";
+import { withJobTelemetry } from "../JobTelemetry.ts";
 import { alertOutcomes, queueDepth } from "./AlertMetrics.js";
 import { AlertQueue } from "./AlertQueue.js";
 import { AlertSender } from "./AlertSender.js";
@@ -21,6 +23,8 @@ const expiredAlerts = Metric.withAttributes(alertOutcomes, {
 const dispatch = Effect.fn("DispatchWorker.pass")(function* () {
   const queue = yield* AlertQueue;
   const sender = yield* AlertSender;
+  const health = yield* HealthState;
+  yield* health.recordDispatchTick;
   const now = yield* Clock.currentTimeMillis;
   const since = new Date(now - DISPATCH_WINDOW_MS);
   const pending = yield* queue.pendingEBirdAlerts(since);
@@ -116,6 +120,7 @@ export const DispatchWorkerLive = Layer.effect(
       Queue.take(wakeups).pipe(
         Effect.andThen(
           dispatch().pipe(
+            withJobTelemetry("dispatch"),
             Effect.catchCause((cause) =>
               Effect.logError("Dispatch pass failed", cause),
             ),

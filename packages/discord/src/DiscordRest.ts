@@ -17,12 +17,9 @@ export class DiscordApplication extends Context.Service<DiscordApplication>()(
     }).pipe(Effect.orDie),
   },
 ) {
-  static readonly layer = Layer.effect(this, this.make).pipe(
-    Layer.provide(DiscordLayer),
-  );
+  static readonly layer = Layer.effect(this, this.make);
 }
 
-export const DiscordRestLayer = Layer.merge(
-  DiscordLayer,
-  DiscordApplication.layer,
+export const DiscordRestLayer = DiscordApplication.layer.pipe(
+  Layer.provideMerge(DiscordLayer),
 );

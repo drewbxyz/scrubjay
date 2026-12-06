@@ -74,7 +74,13 @@ export const makeFetcher = Effect.gen(function* () {
           throw new Error("eBird API returned a non-array payload");
         }
         return payload as readonly unknown[];
-      }).pipe(Effect.timeout("10 seconds"));
+      }).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.withSpan("eBird fetch notable observations", {
+          attributes: { region },
+          kind: "client",
+        }),
+      );
 
       const observations: EBirdObservation[] = [];
       for (const [index, row] of data.entries()) {
