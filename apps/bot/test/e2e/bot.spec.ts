@@ -335,6 +335,11 @@ it("upgrades the Nest database on startup, suppresses startup observations, hand
         ).data.choices;
       });
 
+    subscriptionInteraction(4, "fixture-default-regions", "");
+    expect(await choicesFor("fixture-default-regions")).toEqual([
+      { name: "California — all counties", value: "US-CA" },
+      { name: "North Carolina — all counties", value: "US-NC" },
+    ]);
     subscriptionInteraction(4, "fixture-county", "santa clara ca");
     const [county] = await choicesFor("fixture-county");
     expect(county).toEqual({ name: "Santa Clara, CA", value: "US-CA-085" });

@@ -38,6 +38,10 @@ const labelsByCode = new Map(
   regions.map(({ choice }) => [choice.value, choice.name]),
 );
 
+const statewideChoices = regions
+  .filter(({ choice, stateCode }) => choice.value === stateCode)
+  .map(({ choice }) => choice);
+
 const CHOICE_LIMIT = 25;
 
 export function subscriptionRegionLabel(regionCode: string) {
@@ -49,6 +53,12 @@ export function suggestSubscriptionRegions(
   input: string,
   allowsState: (stateCode: string) => boolean,
 ) {
+  if (!input.trim()) {
+    return statewideChoices
+      .filter(({ value }) => allowsState(value))
+      .slice(0, CHOICE_LIMIT);
+  }
+
   const query = normalize(input)
     .replace(/\bcounty\b/g, "")
     .replace(/ +/g, " ")
