@@ -211,10 +211,12 @@ const handleSlashCommand = (
       const label = subscriptionRegionLabel(region.value);
       if (subcommand.name === "add") {
         const created = yield* subscribe(channelId, region.value);
+        const code = region.value.trim().toUpperCase();
+        const displayRegion = label === code ? code : `${label} (${code})`;
         return yield* edit({
           content: created
-            ? `Subscribed to eBird observations for ${label}.`
-            : `You are already subscribed to eBird observations for ${label}.`,
+            ? `Subscribed to eBird observations for ${displayRegion}.`
+            : `You are already subscribed to eBird observations for ${displayRegion}.`,
         });
       }
 
