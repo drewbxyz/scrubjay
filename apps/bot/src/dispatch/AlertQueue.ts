@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.js";
@@ -46,7 +46,6 @@ export type AlertRef = {
   subId: string;
 };
 
-type ExpiredAlert = { alertId: string; channelId: string };
 type PendingAlertCursor = AlertRef & { createdAtCursor: string };
 
 const make = Effect.gen(function* () {
@@ -186,56 +185,12 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const sweepExpired = Effect.fn("AlertQueue.sweepExpired")(function* (
-    before: Date,
-    floor: Date,
-  ) {
-    const expired = yield* db
-      .select({
-        alertId: alertIdExpr,
-        channelId: channelEBirdSubscriptions.channelId,
-      })
-      .from(observations)
-      .innerJoin(locations, eq(locations.id, observations.locId))
-      .innerJoin(channelEBirdSubscriptions, subscriptionMatch)
-      .leftJoin(filteredSpecies, filteredSpeciesMatch)
-      .leftJoin(deliveries, deliveryMatch)
-      .where(
-        and(
-          gt(observations.createdAt, floor),
-          lte(observations.createdAt, before),
-          unread,
-        ),
-      );
-
-    const inserted: ExpiredAlert[] = [];
-    for (let i = 0; i < expired.length; i += DELIVERY_BATCH_SIZE) {
-      const rows = yield* db
-        .insert(deliveries)
-        .values(
-          expired.slice(i, i + DELIVERY_BATCH_SIZE).map((alert) => ({
-            ...alert,
-            kind: "ebird",
-            status: "expired" as const,
-          })),
-        )
-        .onConflictDoNothing()
-        .returning({
-          alertId: deliveries.alertId,
-          channelId: deliveries.channelId,
-        });
-      inserted.push(...rows);
-    }
-    return inserted;
-  });
-
   return {
     deactivateChannel,
     pendingEBirdAlerts,
     pendingPage,
     record,
     recordChannelGone,
-    sweepExpired,
   };
 });
 

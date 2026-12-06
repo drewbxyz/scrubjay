@@ -2,7 +2,15 @@ import { asc, sql } from "drizzle-orm";
 import { ConfigProvider, Deferred, Effect, Layer, Metric, Queue } from "effect";
 import { TestClock } from "effect/testing";
 import type { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { DatabaseLive } from "../../src/db/Database.js";
 import { channelEBirdSubscriptions, deliveries } from "../../src/db/schema.ts";
 import { alertOutcomes } from "../../src/dispatch/AlertMetrics.js";
@@ -16,10 +24,10 @@ import {
   DispatchWorkerLive,
 } from "../../src/dispatch/DispatchWorker.js";
 import { HealthStateLive } from "../../src/health/HealthState.js";
+import { jobRuns } from "../../src/JobTelemetry.ts";
 import type { TestDb } from "../support/db.ts";
 import {
   createTestDb,
-  seedFilter,
   seedLocation,
   seedObservation,
   seedSubscription,
@@ -73,15 +81,30 @@ describe("Effect dispatch worker", () => {
       attempts: Attempt[];
       wake: Effect.Effect<void>;
       completedPass: Effect.Effect<void>;
-      failedOperation: Effect.Effect<"read" | "sweep">;
+      failedRead: Effect.Effect<void>;
       readCount: () => number;
     }) => Effect.Effect<void>,
   ) =>
     Effect.runPromise(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
-        const passes = yield* Queue.unbounded<void>();
-        const failures = yield* Queue.unbounded<"read" | "sweep">();
+        let completed = 0;
+        const context = yield* Effect.context<never>();
+        const runs = Metric.withAttributes(jobRuns, {
+          job_name: "dispatch",
+          status: "ok",
+        });
+        const completedPass = Effect.promise(async () => {
+          const target = ++completed;
+          await vi.waitFor(
+            () =>
+              expect(runs.valueUnsafe(context).count).toBeGreaterThanOrEqual(
+                target,
+              ),
+            { interval: 5, timeout: 10000 },
+          );
+        });
+        const failures = yield* Queue.unbounded<void>();
         const attempts: Attempt[] = [];
         let reads = 0;
         const queue = yield* AlertQueue;
@@ -95,12 +118,7 @@ describe("Effect dispatch worker", () => {
                   reads++;
                 }).pipe(
                   Effect.andThen(queue.pendingPage(since, after)),
-                  Effect.tapError(() => Queue.offer(failures, "read")),
-                ),
-              sweepExpired: (before, floor) =>
-                queue.sweepExpired(before, floor).pipe(
-                  Effect.tap(() => Queue.offer(passes, undefined)),
-                  Effect.tapError(() => Queue.offer(failures, "sweep")),
+                  Effect.tapError(() => Queue.offer(failures, undefined)),
                 ),
             }),
           ),
@@ -119,8 +137,8 @@ describe("Effect dispatch worker", () => {
           const { wake } = yield* DispatchWorker;
           yield* exercise({
             attempts,
-            completedPass: Queue.take(passes),
-            failedOperation: Queue.take(failures),
+            completedPass,
+            failedRead: Queue.take(failures),
             readCount: () => reads,
             wake,
           });
@@ -291,21 +309,9 @@ describe("Effect dispatch worker", () => {
     );
   });
 
-  it("expires eligible alerts at the window boundary with no send, while excluding stale and filtered rows", async () => {
+  it("skips an alert exactly at the send-age cutoff without writing a delivery", async () => {
     await seedSubscription(db);
-    await seedFilter(db, { commonName: "Filtered bird" });
     await seedObservation(db, { createdAt: new Date(NOW - 15 * MINUTE_MS) });
-    await seedObservation(db, {
-      createdAt: new Date(NOW - (15 + 7 * 24 * 60) * MINUTE_MS),
-      subId: "FLOOR",
-    });
-    await seedObservation(db, {
-      comName: "Filtered bird",
-      createdAt: new Date(NOW - 15 * MINUTE_MS),
-      speciesCode: "filter",
-      subId: "FILTERED",
-    });
-
     await withWorker(
       () => Effect.void,
       ({ attempts, completedPass, wake }) =>
@@ -315,19 +321,12 @@ describe("Effect dispatch worker", () => {
           yield* wake;
           yield* completedPass;
           expect(attempts).toEqual([]);
-          expect(yield* Effect.promise(outcomes)).toEqual([
-            {
-              alertId: "verfly:S001",
-              channelId: "CH1",
-              detail: null,
-              status: "expired",
-            },
-          ]);
+          expect(yield* Effect.promise(outcomes)).toEqual([]);
         }),
     );
   });
 
-  it("sweeps an unresolved alert when it expires before its next send retry", async () => {
+  it("stays idle when an alert will be too old for its next retry", async () => {
     await seedSubscription(db);
     await seedObservation(db, {
       createdAt: new Date(NOW - 15 * MINUTE_MS + 1),
@@ -340,14 +339,12 @@ describe("Effect dispatch worker", () => {
           yield* wake;
           yield* completedPass;
           expect(attempts).toHaveLength(1);
-          yield* TestClock.adjust(1);
+          yield* TestClock.adjust("30 minutes");
+          expect(readCount()).toBe(1);
+          yield* wake;
           yield* completedPass;
           expect(attempts).toHaveLength(1);
-          expect(yield* Effect.promise(outcomes)).toMatchObject([
-            { status: "expired" },
-          ]);
-          yield* TestClock.adjust("30 minutes");
-          expect(readCount()).toBe(2);
+          expect(yield* Effect.promise(outcomes)).toEqual([]);
         }),
     );
   });
@@ -402,10 +399,10 @@ describe("Effect dispatch worker", () => {
     try {
       await withWorker(
         () => Effect.void,
-        ({ attempts, completedPass, failedOperation, readCount, wake }) =>
+        ({ attempts, completedPass, failedRead, readCount, wake }) =>
           Effect.gen(function* () {
             yield* wake;
-            expect(yield* failedOperation).toBe("read");
+            yield* failedRead;
             yield* Effect.promise(() =>
               db.execute(
                 sql`ALTER TABLE test_hidden_deliveries RENAME TO deliveries`,
@@ -424,41 +421,6 @@ describe("Effect dispatch worker", () => {
     } finally {
       await db.execute(
         sql`ALTER TABLE IF EXISTS test_hidden_deliveries RENAME TO deliveries`,
-      );
-    }
-  });
-
-  it("retries an expired-alert ledger write without another wake", async () => {
-    await seedSubscription(db);
-    await seedObservation(db, { createdAt: new Date(NOW - 15 * MINUTE_MS) });
-    await db.execute(
-      sql`ALTER TABLE deliveries ADD CONSTRAINT test_reject_expired CHECK (status <> 'expired')`,
-    );
-    try {
-      await withWorker(
-        () => Effect.void,
-        ({ attempts, completedPass, failedOperation, readCount, wake }) =>
-          Effect.gen(function* () {
-            yield* wake;
-            expect(yield* failedOperation).toBe("sweep");
-            yield* Effect.promise(() =>
-              db.execute(
-                sql`ALTER TABLE deliveries DROP CONSTRAINT test_reject_expired`,
-              ),
-            );
-            yield* TestClock.adjust("1 minute");
-            yield* completedPass;
-            expect(attempts).toHaveLength(0);
-            expect(yield* Effect.promise(outcomes)).toMatchObject([
-              { status: "expired" },
-            ]);
-            yield* TestClock.adjust("30 minutes");
-            expect(readCount()).toBe(2);
-          }),
-      );
-    } finally {
-      await db.execute(
-        sql`ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS test_reject_expired`,
       );
     }
   });
@@ -506,6 +468,75 @@ describe("Effect dispatch worker", () => {
         sql`ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS test_reject_sent`,
       );
     }
+  });
+
+  it("records the other channel when one sent outcome is rejected in a shared write", async () => {
+    await seedSubscription(db, { channelId: "healthy" });
+    await seedSubscription(db, { channelId: "rejected" });
+    await seedObservation(db, { createdAt: new Date(NOW) });
+    await db.execute(
+      sql`ALTER TABLE deliveries ADD CONSTRAINT test_reject_channel CHECK (channel_id <> 'rejected')`,
+    );
+    try {
+      await withWorker(
+        () => Effect.void,
+        ({ attempts, completedPass, wake }) =>
+          Effect.gen(function* () {
+            yield* wake;
+            yield* completedPass;
+            expect(yield* Effect.promise(outcomes)).toMatchObject([
+              { channelId: "healthy", status: "sent" },
+            ]);
+            yield* Effect.promise(() =>
+              db.execute(
+                sql`ALTER TABLE deliveries DROP CONSTRAINT test_reject_channel`,
+              ),
+            );
+            yield* TestClock.adjust("1 minute");
+            yield* completedPass;
+            expect(attempts.map((a) => a.channelId).sort()).toEqual([
+              "healthy",
+              "rejected",
+              "rejected",
+            ]);
+            expect(yield* Effect.promise(outcomes)).toHaveLength(2);
+          }),
+      );
+    } finally {
+      await db.execute(
+        sql`ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS test_reject_channel`,
+      );
+    }
+  });
+
+  it("rechecks expiry after waiting for one of four sender slots", async () => {
+    for (let i = 0; i < 5; i++)
+      await seedSubscription(db, { channelId: String(i) });
+    await seedObservation(db, {
+      createdAt: new Date(NOW - 15 * MINUTE_MS + 1),
+    });
+    const release = Deferred.makeUnsafe<void>();
+    const occupied = Deferred.makeUnsafe<void>();
+    let started = 0;
+    await withWorker(
+      () =>
+        Effect.gen(function* () {
+          if (++started === 4) yield* Deferred.succeed(occupied, undefined);
+          yield* Deferred.await(release);
+        }),
+      ({ attempts, completedPass, wake }) =>
+        Effect.gen(function* () {
+          yield* wake;
+          yield* Deferred.await(occupied);
+          yield* TestClock.adjust(1);
+          yield* Deferred.succeed(release, undefined);
+          yield* completedPass;
+          expect(attempts).toHaveLength(4);
+          expect(
+            (yield* Effect.promise(outcomes)).map((row) => row.status).sort(),
+          ).toEqual(["sent", "sent", "sent", "sent"]);
+        }),
+    );
   });
 
   it("serializes a slow pass and coalesces ingest wakes into one follow-up", async () => {
@@ -567,7 +598,7 @@ describe("Effect dispatch worker", () => {
     );
   });
 
-  it("sweeps alerts that expire while waiting behind a send in the same channel", async () => {
+  it("skips alerts that expire while waiting behind a send in the same channel", async () => {
     await seedSubscription(db);
     const createdAt = new Date(NOW - 15 * MINUTE_MS + 1);
     await seedObservation(db, { createdAt });
@@ -590,7 +621,6 @@ describe("Effect dispatch worker", () => {
           expect(attempts).toHaveLength(1);
           expect(yield* Effect.promise(outcomes)).toMatchObject([
             { alertId: "verfly:S001", status: "sent" },
-            { alertId: "zz:S001", status: "expired" },
           ]);
         }),
     );

@@ -6,7 +6,6 @@ const BATCH_SIZE = 10_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Leave room for both the seven-day eBird lookback and confirmation window.
 const OBSERVATION_RETENTION_DAYS = 14;
-// Keep delivery history outside the expiry sweep's seven-day search window.
 const DELIVERY_RETENTION_DAYS = 30;
 
 const make = Effect.gen(function* () {
