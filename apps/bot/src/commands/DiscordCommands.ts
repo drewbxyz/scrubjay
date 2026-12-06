@@ -1,8 +1,14 @@
 import { Discord, DiscordREST, Perms } from "dfx";
 import { Cause, Clock, Effect, Option } from "effect";
+import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
+import {
+  subscriptionRegionLabel,
+  suggestSubscriptionRegions,
+} from "../subscriptions/RegionCatalog.js";
 import { subscriptionListView } from "../subscriptions/SubscriptionListView.js";
 import {
   InvalidRegionError,
+  RegionNotAllowedError,
   subscribe,
   subscriptionPage,
   unsubscribe,
@@ -43,7 +49,13 @@ export const commands = [
       {
         description: "Add a ScrubJay subscription to the channel",
         name: "add",
-        options: [regionOption],
+        options: [
+          {
+            ...regionOption,
+            autocomplete: true,
+            description: "County or state name, or an eBird region code",
+          },
+        ],
         type: OPTION.SUB_COMMAND,
       },
       {
@@ -128,7 +140,10 @@ const run = <E, R>(
           yield* Effect.logError("Discord command failed", cause);
           const error = Option.getOrUndefined(Cause.findErrorOption(cause));
           const content =
-            error instanceof InvalidRegionError ? error.message : GENERIC_ERROR;
+            error instanceof InvalidRegionError ||
+            error instanceof RegionNotAllowedError
+              ? error.message
+              : GENERIC_ERROR;
           const response = acknowledged
             ? edit({ components: [], content, embeds: [] }).pipe(Effect.asVoid)
             : ack(reply(content, true)).pipe(Effect.asVoid);
@@ -198,10 +213,11 @@ const handleSlashCommand = (
 
       if (subcommand.name === "add") {
         const created = yield* subscribe(channelId, region.value);
+        const label = subscriptionRegionLabel(region.value);
         return yield* edit({
           content: created
-            ? `Subscribed to eBird observations for ${region.value}.`
-            : `You are already subscribed to eBird observations for ${region.value}`,
+            ? `Subscribed to eBird observations for ${label}.`
+            : `You are already subscribed to eBird observations for ${label}.`,
         });
       }
 
@@ -252,7 +268,39 @@ const handleComponent = (
   );
 };
 
+const handleAutocomplete = (
+  interaction: Discord.APIApplicationCommandAutocompleteInteraction,
+) => {
+  const { data } = interaction;
+  if (data.name !== "subscription") return Effect.void;
+  const subcommand = data.options.find(
+    (option) => option.name === "add" && option.type === OPTION.SUB_COMMAND,
+  );
+  if (subcommand?.type !== OPTION.SUB_COMMAND) return Effect.void;
+  const region = subcommand.options?.find(
+    (option) => option.name === "region" && option.type === OPTION.STRING,
+  );
+  if (region?.type !== OPTION.STRING || !region.focused) return Effect.void;
+
+  return Effect.gen(function* () {
+    const rest = yield* DiscordREST;
+    const allowsState = yield* isAllowedEBirdState;
+    const choices = hasAdministrator(interaction)
+      ? suggestSubscriptionRegions(region.value, allowsState)
+      : [];
+    yield* rest.createInteractionResponse(interaction.id, interaction.token, {
+      params: { with_response: true },
+      payload: {
+        data: { choices },
+        type: CALLBACK.APPLICATION_COMMAND_AUTOCOMPLETE_RESULT,
+      },
+    });
+  });
+};
+
 export const handleInteraction = (interaction: Discord.APIInteraction) => {
+  if (interaction.type === INTERACTION.APPLICATION_COMMAND_AUTOCOMPLETE)
+    return handleAutocomplete(interaction);
   if (interaction.type === INTERACTION.APPLICATION_COMMAND)
     return handleSlashCommand(interaction);
   if (interaction.type === INTERACTION.MESSAGE_COMPONENT)

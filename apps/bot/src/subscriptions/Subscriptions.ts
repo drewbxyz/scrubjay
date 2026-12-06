@@ -10,6 +10,7 @@ import {
   observations,
   channelEBirdSubscriptions as subscriptions,
 } from "../db/schema.js";
+import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
 
 const REGION_PATTERN = /^[A-Z]{2}(-[A-Z0-9]+){1,2}$/;
 const BACKFILL_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
@@ -25,6 +26,16 @@ export class InvalidRegionError extends Data.TaggedError("InvalidRegionError")<{
 }> {
   override get message() {
     return `Invalid region code: ${this.regionCode}`;
+  }
+}
+
+export class RegionNotAllowedError extends Data.TaggedError(
+  "RegionNotAllowedError",
+)<{
+  stateCode: string;
+}> {
+  override get message() {
+    return `Subscriptions in ${this.stateCode} are disabled on this ScrubJay deployment.`;
   }
 }
 
@@ -52,6 +63,10 @@ export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
   regionCode: string,
 ) {
   const region = yield* parseRegion(regionCode);
+  const allowsState = yield* isAllowedEBirdState;
+  if (!allowsState(region.stateCode)) {
+    return yield* new RegionNotAllowedError({ stateCode: region.stateCode });
+  }
   const db = yield* Database;
   const since = new Date(
     (yield* Effect.clockWith((clock) => clock.currentTimeMillis)) -
