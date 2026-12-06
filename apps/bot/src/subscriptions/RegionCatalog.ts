@@ -72,6 +72,17 @@ export function suggestSubscriptionRegions(
     .trim();
   if (!query) return [];
 
+  return matchingChoices(
+    regions.filter(({ stateCode }) => allowsState(stateCode)),
+    query,
+  );
+}
+
+type SearchRegion = Omit<(typeof regions)[number], "stateCode">;
+
+function matchingChoices(candidates: SearchRegion[], query: string) {
+  if (!query)
+    return candidates.slice(0, CHOICE_LIMIT).map(({ choice }) => choice);
   const words = query.split(" ");
   const exact = [];
   const prefixes = [];
@@ -80,10 +91,8 @@ export function suggestSubscriptionRegions(
     choice,
     normalizedCode,
     normalizedName,
-    stateCode,
     words: regionWords,
-  } of regions) {
-    if (!allowsState(stateCode)) continue;
+  } of candidates) {
     if (query === normalizedCode || query === normalizedName) {
       exact.push(choice);
     } else if (normalizedName.startsWith(query)) {
@@ -95,4 +104,27 @@ export function suggestSubscriptionRegions(
     }
   }
   return [...exact, ...prefixes, ...matches].slice(0, CHOICE_LIMIT);
+}
+
+export function suggestRemovalRegions(input: string, regionCodes: string[]) {
+  const remainingCodes = new Set(regionCodes);
+  const candidates: SearchRegion[] = [];
+  for (const region of regions) {
+    if (remainingCodes.delete(region.choice.value)) candidates.push(region);
+  }
+  for (const code of remainingCodes) {
+    const normalizedCode = normalize(code);
+    candidates.push({
+      choice: { name: code, value: code },
+      normalizedCode,
+      normalizedName: normalizedCode,
+      words: normalizedCode.split(" "),
+    });
+  }
+  candidates.sort((a, b) => a.choice.name.localeCompare(b.choice.name));
+  const query = normalize(input)
+    .replace(/\bcounty\b/g, "")
+    .replace(/ +/g, " ")
+    .trim();
+  return matchingChoices(candidates, query);
 }

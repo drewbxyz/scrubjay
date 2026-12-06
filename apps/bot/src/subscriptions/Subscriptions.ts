@@ -188,6 +188,27 @@ export const unsubscribe = Effect.fn("Subscriptions.unsubscribe")(function* (
   );
 });
 
+export const activeSubscriptionRegionCodes = Effect.fn(
+  "Subscriptions.activeRegionCodes",
+)(function* (channelId: string) {
+  const db = yield* Database;
+  const rows = yield* db
+    .select({
+      countyCode: subscriptions.countyCode,
+      stateCode: subscriptions.stateCode,
+    })
+    .from(subscriptions)
+    .where(
+      and(
+        eq(subscriptions.channelId, channelId),
+        eq(subscriptions.active, true),
+      ),
+    );
+  return rows.map(({ countyCode, stateCode }) =>
+    countyCode === "*" ? stateCode : countyCode,
+  );
+});
+
 export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
   channelId: string,
   requestedPage: number,
