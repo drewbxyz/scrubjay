@@ -28,9 +28,13 @@ const expiredAlerts = Metric.withAttributes(alertOutcomes, {
 const expiresAt = (alert: PendingAlertRow) =>
   alert.createdAtCeilingMs + DISPATCH_WINDOW_MS;
 
+const alertKey = (alert: PendingAlertRow) =>
+  JSON.stringify([alert.channelId, alert.speciesCode, alert.subId]);
+
 const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
   pending: PendingAlertRow[],
-  unresolved: Set<number>,
+  retryTimes: Map<string, number>,
+  goneChannels: Set<string>,
 ) {
   const queue = yield* AlertQueue;
   const sender = yield* AlertSender;
@@ -51,9 +55,12 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
         plans,
         (planned) =>
           Effect.gen(function* () {
+            if (goneChannels.has(channelId)) return;
             const now = yield* Clock.currentTimeMillis;
             const active = planned.alerts.filter(
-              (alert) => expiresAt(alert) > now,
+              (alert) =>
+                expiresAt(alert) > now &&
+                (retryTimes.get(alertKey(alert)) ?? 0) <= now,
             );
             const plan =
               active.length === planned.alerts.length
@@ -61,9 +68,15 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
                 : planEBirdAlerts(active)[0];
             if (!plan) return;
 
-            const retry = () => {
-              for (const alert of plan.alerts) unresolved.add(expiresAt(alert));
-            };
+            const retry = Effect.gen(function* () {
+              const failedAt = yield* Clock.currentTimeMillis;
+              for (const alert of plan.alerts) {
+                retryTimes.set(
+                  alertKey(alert),
+                  Math.min(expiresAt(alert), failedAt + RETRY_DELAY_MS),
+                );
+              }
+            });
 
             // Capture only the sender failure. A ledger error after a successful
             // send must leave the alert pending for at-least-once delivery.
@@ -79,7 +92,7 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
 
               const failure = classifySendError(sent.failure);
               if (failure.kind === "transient") {
-                retry();
+                yield* retry;
                 yield* Metric.update(transientAlerts, plan.alerts.length);
                 yield* Effect.logWarning(
                   `Send failed for channel ${channelId}; alerts stay pending`,
@@ -90,6 +103,7 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
 
               const detail = `discord:${failure.code}`;
               if (failure.channelGone) {
+                goneChannels.add(channelId);
                 yield* queue.recordChannelGone(channelId, plan.alerts, detail);
               } else {
                 yield* queue.record(plan.alerts, "failed", detail);
@@ -100,10 +114,13 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
               );
             }).pipe(
               Effect.catch((error) => {
-                retry();
-                return Effect.logError(
-                  `Could not persist delivery outcome for channel ${channelId}`,
-                  error,
+                return retry.pipe(
+                  Effect.andThen(
+                    Effect.logError(
+                      `Could not persist delivery outcome for channel ${channelId}`,
+                      error,
+                    ),
+                  ),
                 );
               }),
             );
@@ -114,11 +131,17 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
   );
 });
 
-const dispatch = Effect.fn("DispatchWorker.pass")(function* () {
+const dispatch = Effect.fn("DispatchWorker.pass")(function* (
+  retryTimes: Map<string, number>,
+) {
   const queue = yield* AlertQueue;
   const health = yield* HealthState;
   yield* health.recordDispatchTick;
-  const unresolved = new Set<number>();
+  const started = yield* Clock.currentTimeMillis;
+  for (const [key, deadline] of retryTimes) {
+    if (deadline <= started) retryTimes.delete(key);
+  }
+  const goneChannels = new Set<string>();
   let after: PendingAlertRow | undefined;
   for (;;) {
     const now = yield* Clock.currentTimeMillis;
@@ -127,7 +150,7 @@ const dispatch = Effect.fn("DispatchWorker.pass")(function* () {
       after,
     );
     if (!after) yield* Metric.update(queueDepth, pending.length);
-    yield* dispatchPage(pending, unresolved);
+    yield* dispatchPage(pending, retryTimes, goneChannels);
     if (pending.length < PENDING_ALERT_LIMIT) break;
     // Advance past this page even when its alerts still lack ledger rows.
     after = pending.at(-1);
@@ -146,10 +169,8 @@ const dispatch = Effect.fn("DispatchWorker.pass")(function* () {
     );
   }
   let retryAt: number | undefined;
-  for (const expiry of unresolved) {
-    if (expiry > sweptAt) {
-      retryAt = Math.min(retryAt ?? sweptAt + RETRY_DELAY_MS, expiry);
-    }
+  for (const deadline of retryTimes.values()) {
+    retryAt = Math.min(retryAt ?? deadline, deadline);
   }
   return retryAt;
 });
@@ -169,6 +190,7 @@ export const DispatchWorkerLive = Layer.effect(
     // for either that signal or the deadline left by unresolved work.
     yield* Effect.forkScoped(
       Effect.gen(function* () {
+        const retryTimes = new Map<string, number>();
         let retryAt: number | undefined;
         for (;;) {
           const take = Queue.take(wakeups);
@@ -179,7 +201,7 @@ export const DispatchWorkerLive = Layer.effect(
             yield* take.pipe(Effect.timeoutOption(Math.max(0, retryAt - now)));
           }
 
-          retryAt = yield* dispatch().pipe(
+          retryAt = yield* dispatch(retryTimes).pipe(
             withJobTelemetry("dispatch"),
             Effect.catchCause((cause) =>
               Effect.logError("Dispatch pass failed", cause).pipe(

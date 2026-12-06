@@ -46,6 +46,7 @@ describe("Effect worker startup", () => {
   let baseUrl: string;
   const requests: URL[] = [];
   let beforeResponse = (_url: URL): void | Promise<void> => {};
+  let responseStatus = 200;
   let respondEmpty = false;
 
   const server = createServer(async (request, response) => {
@@ -58,7 +59,8 @@ describe("Effect worker startup", () => {
         ? 401
         : !/^\/v2\/data\/obs\/US-(CA|OR)\/recent\/notable$/.test(url.pathname)
           ? 404
-          : 200;
+          : responseStatus;
+    if (status === 429) response.setHeader("Retry-After", "120");
     response.writeHead(status, { "Content-Type": "application/json" });
     response.end(
       JSON.stringify(
@@ -110,9 +112,64 @@ describe("Effect worker startup", () => {
     send.mockClear();
     requests.length = 0;
     beforeResponse = () => {};
+    responseStatus = 200;
     respondEmpty = false;
     await truncateAll(db);
     await seedSubscription(db, { countyCode: "*" });
+  });
+
+  it("suppresses the first recovery snapshot and sends the following observation", async () => {
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const workers = yield* Workers;
+        responseStatus = 503;
+        yield* workers.ingest;
+        responseStatus = 200;
+        yield* workers.ingest;
+        yield* workers.ingest;
+        yield* Effect.promise(() =>
+          vi.waitFor(async () => {
+            const rows = await db.select().from(deliveries);
+            expect(rows).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({
+                  alertId: "verfly:poll-3",
+                  status: "suppressed",
+                }),
+                expect.objectContaining({
+                  alertId: "verfly:poll-4",
+                  status: "sent",
+                }),
+              ]),
+            );
+            expect(send).toHaveBeenCalledTimes(1);
+            expect(requests).toHaveLength(4);
+          }),
+        );
+      }).pipe(Effect.provide(workerLayer(baseUrl, "0 0 1 1 *"))),
+    );
+  });
+
+  it("honors Retry-After across regions and subsequent polls", async () => {
+    await seedSubscription(db, { stateCode: "US-OR" });
+    responseStatus = 429;
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const workers = yield* Workers;
+        expect(requests).toHaveLength(1);
+        responseStatus = 200;
+        yield* TestClock.adjust("119 seconds");
+        yield* workers.ingest;
+        expect(requests).toHaveLength(1);
+        yield* TestClock.adjust("1 second");
+        yield* workers.ingest;
+        expect(requests).toHaveLength(3);
+        expect(send).not.toHaveBeenCalled();
+      }).pipe(
+        Effect.provide(workerLayer(baseUrl, "0 0 1 1 *")),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
   });
 
   it("stores decoded observations from the Effect fixture API", async () => {

@@ -1,4 +1,5 @@
 import {
+  Clock,
   Config,
   Context,
   Effect,
@@ -17,8 +18,15 @@ const make = Effect.gen(function* () {
   );
   const token = yield* Config.Redacted("EBIRD_TOKEN");
 
+  let rateLimitedUntil = 0;
+
   const recentNotable = (region: string) =>
     Effect.gen(function* () {
+      if ((yield* Clock.currentTimeMillis) < rateLimitedUntil) {
+        return yield* Effect.fail(
+          new Error("eBird rate-limit cooldown is active"),
+        );
+      }
       const data = yield* Effect.tryPromise(async (signal) => {
         const url = new URL(
           `/v2/data/obs/${encodeURIComponent(region)}/recent/notable?back=7&detail=full`,
@@ -28,6 +36,11 @@ const make = Effect.gen(function* () {
           headers: { "X-eBirdApiToken": Redacted.value(token) },
           signal,
         });
+        if (response.status === 429) {
+          const retryAfter = response.headers.get("Retry-After");
+          await response.body?.cancel();
+          return { retryAfter };
+        }
         if (!response.ok) {
           throw new Error(
             `eBird API returned ${response.status} ${response.statusText}`,
@@ -46,6 +59,20 @@ const make = Effect.gen(function* () {
         }),
       );
 
+      if ("retryAfter" in data) {
+        const now = yield* Clock.currentTimeMillis;
+        const value = data.retryAfter?.trim() ?? "";
+        const deadline = /^\d+$/.test(value)
+          ? now + Number(value) * 1000
+          : Date.parse(value);
+        rateLimitedUntil = Math.max(
+          rateLimitedUntil,
+          Number.isFinite(deadline) && deadline > now ? deadline : now + 60_000,
+        );
+        return yield* Effect.fail(
+          new Error("eBird API returned 429 Too Many Requests"),
+        );
+      }
       return data.map((input) =>
         Result.mapError(decodeObservation(input), (error) => ({
           error,

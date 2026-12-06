@@ -236,6 +236,9 @@ describe("Effect dispatch worker", () => {
               .map(({ channelId }) => channelId),
           ).toEqual(["gone", "gone"]);
 
+          yield* wake;
+          yield* completedPass;
+          expect(attempts).toHaveLength(5);
           transient = false;
           yield* TestClock.adjust("1 minute");
           yield* completedPass;
@@ -259,6 +262,31 @@ describe("Effect dispatch worker", () => {
               status: "sent",
             },
           ]);
+        }),
+    );
+  });
+
+  it("stops sending queued groups after the first Unknown Channel response", async () => {
+    await seedSubscription(db);
+    await seedObservation(db, { createdAt: new Date(NOW) });
+    await seedObservation(db, {
+      createdAt: new Date(NOW),
+      speciesCode: "second",
+    });
+    await withWorker(
+      () => Effect.fail(discordFailure(10003)),
+      ({ attempts, wake, completedPass }) =>
+        Effect.gen(function* () {
+          yield* wake;
+          yield* completedPass;
+          yield* wake;
+          yield* completedPass;
+          expect(attempts).toHaveLength(1);
+          expect(
+            yield* Effect.promise(() =>
+              db.select().from(channelEBirdSubscriptions),
+            ),
+          ).toMatchObject([{ active: false }]);
         }),
     );
   });
@@ -450,6 +478,9 @@ describe("Effect dispatch worker", () => {
             yield* completedPass;
             expect(attempts).toHaveLength(1);
             expect(yield* Effect.promise(outcomes)).toEqual([]);
+            yield* wake;
+            yield* completedPass;
+            expect(attempts).toHaveLength(1);
             expect((yield* Metric.value(sentAlerts)).count).toBe(0);
             yield* Effect.promise(() =>
               db.execute(
