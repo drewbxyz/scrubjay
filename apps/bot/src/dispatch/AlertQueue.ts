@@ -1,19 +1,51 @@
-import { and, asc, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Context, Effect, Layer } from "effect";
 import { Database } from "../db/Database.js";
 import {
   channelEBirdSubscriptions,
+  type DeliveryStatus,
   deliveries,
   filteredSpecies,
   locations,
   observations,
-} from "./AlertQueueSchema.js";
+} from "../db/schema.js";
 
 const CONFIRMED_WINDOW_DAYS = 7;
 const PENDING_ALERT_LIMIT = 5_000;
+const DELIVERY_BATCH_SIZE = 1_000;
 
 const confirmedObservation = alias(observations, "confirmed_obs");
+const alertIdExpr = sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`;
+const subscriptionMatch = and(
+  eq(channelEBirdSubscriptions.active, true),
+  eq(channelEBirdSubscriptions.stateCode, locations.stateCode),
+  or(
+    eq(channelEBirdSubscriptions.countyCode, locations.countyCode),
+    eq(channelEBirdSubscriptions.countyCode, "*"),
+  ),
+);
+const filteredSpeciesMatch = and(
+  eq(filteredSpecies.channelId, channelEBirdSubscriptions.channelId),
+  eq(filteredSpecies.commonName, observations.comName),
+);
+const deliveryMatch = and(
+  eq(deliveries.kind, "ebird"),
+  eq(deliveries.alertId, alertIdExpr),
+  eq(deliveries.channelId, channelEBirdSubscriptions.channelId),
+);
+const unread = and(
+  isNull(filteredSpecies.channelId),
+  isNull(deliveries.alertId),
+);
+
+export type AlertRef = {
+  channelId: string;
+  speciesCode: string;
+  subId: string;
+};
+
+type ExpiredAlert = { alertId: string; channelId: string };
 
 const make = Effect.gen(function* () {
   const db = yield* Database;
@@ -49,42 +81,10 @@ const make = Effect.gen(function* () {
       })
       .from(observations)
       .innerJoin(locations, eq(locations.id, observations.locId))
-      .innerJoin(
-        channelEBirdSubscriptions,
-        and(
-          eq(channelEBirdSubscriptions.active, true),
-          eq(channelEBirdSubscriptions.stateCode, locations.stateCode),
-          or(
-            eq(channelEBirdSubscriptions.countyCode, locations.countyCode),
-            eq(channelEBirdSubscriptions.countyCode, "*"),
-          ),
-        ),
-      )
-      .leftJoin(
-        filteredSpecies,
-        and(
-          eq(filteredSpecies.channelId, channelEBirdSubscriptions.channelId),
-          eq(filteredSpecies.commonName, observations.comName),
-        ),
-      )
-      .leftJoin(
-        deliveries,
-        and(
-          eq(deliveries.kind, "ebird"),
-          eq(
-            deliveries.alertId,
-            sql`${observations.speciesCode} || ':' || ${observations.subId}`,
-          ),
-          eq(deliveries.channelId, channelEBirdSubscriptions.channelId),
-        ),
-      )
-      .where(
-        and(
-          since ? gt(observations.createdAt, since) : undefined,
-          isNull(filteredSpecies.channelId),
-          isNull(deliveries.alertId),
-        ),
-      )
+      .innerJoin(channelEBirdSubscriptions, subscriptionMatch)
+      .leftJoin(filteredSpecies, filteredSpeciesMatch)
+      .leftJoin(deliveries, deliveryMatch)
+      .where(and(since ? gt(observations.createdAt, since) : undefined, unread))
       .orderBy(
         asc(observations.createdAt),
         asc(observations.speciesCode),
@@ -94,7 +94,104 @@ const make = Effect.gen(function* () {
       .limit(PENDING_ALERT_LIMIT)
       .execute();
 
-  return { pendingEBirdAlerts };
+  const record = Effect.fn("AlertQueue.record")(function* (
+    alerts: readonly AlertRef[],
+    status: DeliveryStatus,
+    detail?: string,
+  ) {
+    for (let i = 0; i < alerts.length; i += DELIVERY_BATCH_SIZE) {
+      yield* db
+        .insert(deliveries)
+        .values(
+          alerts.slice(i, i + DELIVERY_BATCH_SIZE).map((alert) => ({
+            alertId: `${alert.speciesCode}:${alert.subId}`,
+            channelId: alert.channelId,
+            detail: detail ?? null,
+            kind: "ebird",
+            status,
+          })),
+        )
+        .onConflictDoNothing();
+    }
+  });
+
+  const deactivateChannel = Effect.fn("AlertQueue.deactivateChannel")(
+    function* (channelId: string) {
+      const rows = yield* db
+        .update(channelEBirdSubscriptions)
+        .set({ active: false })
+        .where(
+          and(
+            eq(channelEBirdSubscriptions.channelId, channelId),
+            eq(channelEBirdSubscriptions.active, true),
+          ),
+        )
+        .returning({ channelId: channelEBirdSubscriptions.channelId });
+      return rows.length;
+    },
+  );
+
+  const recordChannelGone = (
+    channelId: string,
+    alerts: readonly AlertRef[],
+    detail: string,
+  ) =>
+    db.transaction(() =>
+      record(alerts, "failed", detail).pipe(
+        Effect.andThen(deactivateChannel(channelId)),
+      ),
+    );
+
+  const sweepExpired = Effect.fn("AlertQueue.sweepExpired")(function* (
+    before: Date,
+    floor: Date,
+  ) {
+    const expired = yield* db
+      .select({
+        alertId: alertIdExpr,
+        channelId: channelEBirdSubscriptions.channelId,
+      })
+      .from(observations)
+      .innerJoin(locations, eq(locations.id, observations.locId))
+      .innerJoin(channelEBirdSubscriptions, subscriptionMatch)
+      .leftJoin(filteredSpecies, filteredSpeciesMatch)
+      .leftJoin(deliveries, deliveryMatch)
+      .where(
+        and(
+          gt(observations.createdAt, floor),
+          lte(observations.createdAt, before),
+          unread,
+        ),
+      );
+
+    const inserted: ExpiredAlert[] = [];
+    for (let i = 0; i < expired.length; i += DELIVERY_BATCH_SIZE) {
+      const rows = yield* db
+        .insert(deliveries)
+        .values(
+          expired.slice(i, i + DELIVERY_BATCH_SIZE).map((alert) => ({
+            ...alert,
+            kind: "ebird",
+            status: "expired" as const,
+          })),
+        )
+        .onConflictDoNothing()
+        .returning({
+          alertId: deliveries.alertId,
+          channelId: deliveries.channelId,
+        });
+      inserted.push(...rows);
+    }
+    return inserted;
+  });
+
+  return {
+    deactivateChannel,
+    pendingEBirdAlerts,
+    record,
+    recordChannelGone,
+    sweepExpired,
+  };
 });
 
 export type PendingEBirdAlert = Effect.Success<

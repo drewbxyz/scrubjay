@@ -1,0 +1,78 @@
+import { Context, Effect, Layer, Metric, Schedule, Semaphore } from "effect";
+import { alertOutcomes } from "./dispatch/AlertMetrics.ts";
+import { AlertQueue, AlertQueueLive } from "./dispatch/AlertQueue.ts";
+import {
+  DispatchWorker,
+  DispatchWorkerLive,
+} from "./dispatch/DispatchWorker.ts";
+import { Ingest, IngestLive } from "./ingest/Ingest.ts";
+import { Retention, RetentionLive } from "./Retention.ts";
+
+const suppressedAlerts = Metric.withAttributes(alertOutcomes, {
+  status: "suppressed",
+});
+
+const BootstrapLive = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const ingest = yield* Ingest;
+    const queue = yield* AlertQueue;
+    yield* ingest;
+
+    let suppressed = 0;
+    for (;;) {
+      const pending = yield* queue.pendingEBirdAlerts();
+      if (pending.length === 0) break;
+
+      yield* queue.record(pending, "suppressed");
+      yield* Metric.update(suppressedAlerts, pending.length);
+      suppressed += pending.length;
+    }
+    yield* Effect.logInfo("eBird startup population complete", { suppressed });
+  }).pipe(Effect.withSpan("Workers.bootstrap")),
+);
+
+const make = Effect.gen(function* () {
+  const ingestRegions = yield* Ingest;
+  const prune = yield* Retention;
+  const dispatch = yield* DispatchWorker;
+  const ingestLock = yield* Semaphore.make(1);
+  const ingest = ingestLock.withPermits(1)(
+    ingestRegions.pipe(
+      Effect.andThen(dispatch.wake),
+      Effect.withSpan("Workers.ingest"),
+    ),
+  );
+
+  yield* Effect.forkScoped(
+    ingest.pipe(
+      Effect.catch((error) =>
+        Effect.logError("eBird ingest tick failed", error),
+      ),
+      Effect.schedule(Schedule.cron("*/15 * * * *")),
+      Effect.orDie,
+    ),
+  );
+  yield* Effect.forkScoped(
+    prune.pipe(
+      Effect.withSpan("Workers.retention"),
+      Effect.catch((error) =>
+        Effect.logError("eBird retention tick failed", error),
+      ),
+      Effect.schedule(Schedule.cron("17 4 * * *")),
+      Effect.orDie,
+    ),
+  );
+
+  return { ingest };
+});
+
+export class Workers extends Context.Service<
+  Workers,
+  Effect.Success<typeof make>
+>()("Workers") {}
+
+export const WorkersLive = Layer.effect(Workers, make).pipe(
+  // A suppression failure aborts acquisition before dispatch is forked.
+  Layer.provide(DispatchWorkerLive.pipe(Layer.provide(BootstrapLive))),
+  Layer.provide([AlertQueueLive, IngestLive, RetentionLive]),
+);

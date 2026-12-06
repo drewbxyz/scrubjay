@@ -105,7 +105,7 @@ describe("Effect AlertQueue parity", () => {
       createdAt,
       locId: "L002",
       obsDt,
-      subId: "S-OTHER-LOCATION",
+      subId: "S000",
     });
     await seedObservation(db, {
       createdAt: since,
@@ -144,7 +144,7 @@ describe("Effect AlertQueue parity", () => {
         recentlyConfirmed,
       ]),
     ).toEqual([
-      ["verfly", "S-OTHER-LOCATION", "CH2", false],
+      ["verfly", "S000", "CH2", false],
       ["verfly", "S001", "CH2", true],
       ["verfly", "S002", "CH1", true],
       ["verfly", "S002", "CH2", true],

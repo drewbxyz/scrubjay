@@ -1,15 +1,16 @@
 import { PgClient } from "@effect/sql-pg";
 import * as PgDrizzle from "drizzle-orm/effect-postgres";
 import { Config, Context, Duration, Layer } from "effect";
+import { relations } from "./schema.js";
 
 export class Database extends Context.Service<
   Database,
-  PgDrizzle.EffectPgDatabase
+  PgDrizzle.EffectPgDatabase<typeof relations>
 >()("Database") {}
 
 export const DatabaseLive = Layer.effect(
   Database,
-  PgDrizzle.makeWithDefaults(),
+  PgDrizzle.makeWithDefaults({ relations }),
 ).pipe(
   Layer.provide(
     // Effect 4.2's PgClient decodes PostgreSQL's binary results itself.

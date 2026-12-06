@@ -1,17 +1,5 @@
 {
-  "name": "bot",
-  "version": "1.0.0",
-  "description": "",
-  "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "check-types": "tsc -p tsconfig.json --noEmit",
-    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js"
-  },
-  "keywords": [],
   "author": "",
-  "license": "ISC",
-  "type": "module",
-  "private": true,
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/sql-pg": "^4.2.0",
@@ -21,8 +9,25 @@
     "drizzle-orm": "1.0.0-rc.6",
     "effect": "catalog:"
   },
+  "description": "",
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
+    "drizzle-kit": "1.0.0-rc.6",
+    "pg": "^8.23.1",
     "typescript": "^5.9.3"
-  }
+  },
+  "keywords": [],
+  "license": "ISC",
+  "name": "bot",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "db:check": "drizzle-kit check",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js"
+  },
+  "type": "module",
+  "version": "1.0.0"
 }

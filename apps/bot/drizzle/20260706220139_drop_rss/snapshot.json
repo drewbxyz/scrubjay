@@ -1,0 +1,197 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "2a7705ac-a963-4ecf-be4d-2ce8c263f2d9",
+  "prevIds": [
+    "4b4a9bb3-9220-4208-9844-6bde772bed60"
+  ],
+  "footprints": [
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "channel_rss_subscriptions"
+      ],
+      "writes": [
+        "s|fk|public.channel_rss_subscriptions.channel_rss_subscriptions_id_rss_sources_id_fk",
+        "n|fk|public.channel_rss_subscriptions.channel_rss_subscriptions_id_rss_sources_id_fk",
+        "e|fk|public.channel_rss_subscriptions.channel_rss_subscriptions_id_rss_sources_id_fk",
+        "n|con|public.channel_rss_subscriptions.channel_rss_subscriptions_id_rss_sources_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.channel_rss_subscriptions",
+        "n|sch|public",
+        "e|col|public.channel_rss_subscriptions.id"
+      ]
+    },
+    {
+      "statementType": "drop_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "rss_items"
+      ],
+      "writes": [
+        "s|fk|public.rss_items.rss_items_source_id_rss_sources_id_fk",
+        "n|fk|public.rss_items.rss_items_source_id_rss_sources_id_fk",
+        "e|fk|public.rss_items.rss_items_source_id_rss_sources_id_fk",
+        "n|con|public.rss_items.rss_items_source_id_rss_sources_id_fk"
+      ],
+      "reads": [
+        "n|tbl|public.rss_items",
+        "n|sch|public",
+        "e|col|public.rss_items.source_id"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "channel_rss_subscriptions"
+      ],
+      "writes": [
+        "s|tbl|public.channel_rss_subscriptions",
+        "n|tbl|public.channel_rss_subscriptions",
+        "e|tbl|public.channel_rss_subscriptions",
+        "n|rel|public.channel_rss_subscriptions",
+        "n|type|public.channel_rss_subscriptions"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "rss_items"
+      ],
+      "writes": [
+        "s|tbl|public.rss_items",
+        "n|tbl|public.rss_items",
+        "e|tbl|public.rss_items",
+        "n|rel|public.rss_items",
+        "n|type|public.rss_items"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "drop_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "rss_sources"
+      ],
+      "writes": [
+        "s|tbl|public.rss_sources",
+        "n|tbl|public.rss_sources",
+        "e|tbl|public.rss_sources",
+        "n|rel|public.rss_sources",
+        "n|type|public.rss_sources"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"channel_rss_subscriptions\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"rss_items\"]"
+    },
+    {
+      "op": "drop",
+      "key": "tables\u0000[\"public\",\"rss_sources\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"channel_rss_subscriptions\",\"active\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"channel_rss_subscriptions\",\"channel_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"channel_rss_subscriptions\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"content_html\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"created_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"description\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"last_updated\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"link\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"published_at\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"title\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_sources\",\"id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_sources\",\"name\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_sources\",\"url\"]"
+    },
+    {
+      "op": "drop",
+      "key": "columns\u0000[\"public\",\"rss_items\",\"source_id\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"channel_rss_subscriptions\",\"channel_rss_subscriptions_id_rss_sources_id_fk\"]"
+    },
+    {
+      "op": "drop",
+      "key": "fks\u0000[\"public\",\"rss_items\",\"rss_items_source_id_rss_sources_id_fk\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"rss_sources\",\"rss_sources_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"rss_items\",\"rss_items_pkey\"]"
+    },
+    {
+      "op": "drop",
+      "key": "pks\u0000[\"public\",\"channel_rss_subscriptions\",\"channel_rss_subscriptions_channel_id_id_pk\"]"
+    }
+  ]
+}

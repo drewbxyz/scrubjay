@@ -12,6 +12,7 @@ ScrubJay is a NestJS-powered Discord bot built for the California Birding commun
 ## Repository layout
 
 - `apps/scrubjay-discord` - Discord bot service (NestJS, Necord, Drizzle, discord.js).
+- `apps/bot` - Effect bot and its Drizzle schema and migration tooling.
 - `apps/test-api` - Mock eBird API for local development and tests.
 - `packages/typescript-config` - Shared TypeScript config.
 - `docker-compose.yaml` - Postgres 17 for local use.
@@ -37,7 +38,17 @@ DEVELOPMENT_GUILD_ID=your_dev_guild_id       # limit commands to a dev server
 PORT=3000
 ```
 
-The bot runs database migrations on startup using the Drizzle files in `apps/scrubjay-discord/src/drizzle`.
+The Nest bot runs its existing migrations on startup using `apps/scrubjay-discord/src/drizzle`.
+
+### Effect bot migrations
+
+The Effect bot uses the schema in `apps/bot/src/db/schema.ts` and the converted migration history in `apps/bot/drizzle`. Generate future Effect bot migrations from that schema.
+
+- `pnpm --filter bot db:generate` generates a migration for schema changes.
+- `pnpm --filter bot db:check` checks the migration history and schema.
+- `pnpm --filter bot db:migrate` applies pending migrations using `DATABASE_URL` from the shell environment.
+
+Use a disposable database for Effect bot development. At cutover, back up the database before running the Effect bot migration command. It upgrades the existing Drizzle history in place and applies any pending migrations. Use the Effect bot migrator for that database going forward.
 
 ## Running locally
 

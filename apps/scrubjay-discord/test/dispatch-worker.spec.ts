@@ -1,0 +1,436 @@
+import type { EmbedBuilder } from "discord.js";
+import { asc, sql } from "drizzle-orm";
+import { ConfigProvider, Deferred, Effect, Layer, Metric, Queue } from "effect";
+import { TestClock } from "effect/testing";
+import type { Pool } from "pg";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  channelEBirdSubscriptions,
+  deliveries,
+} from "@/core/drizzle/drizzle.schema";
+import type { DrizzleService } from "@/core/drizzle/drizzle.service";
+import { planEBirdAlerts as planLegacyAlerts } from "@/features/dispatch/ebird-alert.formatter";
+import {
+  createTestDb,
+  seedFilter,
+  seedLocation,
+  seedObservation,
+  seedSubscription,
+  truncateAll,
+} from "@/testing/db-helpers";
+import { DatabaseLive } from "../../bot/src/db/Database.js";
+import { alertOutcomes } from "../../bot/src/dispatch/AlertMetrics.js";
+import {
+  AlertQueue,
+  AlertQueueLive,
+  type PendingEBirdAlert,
+} from "../../bot/src/dispatch/AlertQueue.js";
+import {
+  type AlertMessage,
+  AlertSender,
+} from "../../bot/src/dispatch/AlertSender.js";
+import {
+  DispatchWorker,
+  DispatchWorkerLive,
+} from "../../bot/src/dispatch/DispatchWorker.js";
+import { planEBirdAlerts } from "../../bot/src/dispatch/EBirdAlertFormatter.js";
+
+const NOW = Date.parse("2026-07-07T12:00:00Z");
+const MINUTE_MS = 60_000;
+const sentAlerts = Metric.withAttributes(alertOutcomes, { status: "sent" });
+
+type Attempt = { channelId: string; message: AlertMessage };
+
+function discordFailure(code: number) {
+  return {
+    _tag: "ErrorResponse",
+    data: { code, message: "Fake Discord failure" },
+  };
+}
+
+it("preserves the legacy formatter's serialized embeds", () => {
+  const alert: PendingEBirdAlert = {
+    audioCount: 1,
+    channelId: "CH1",
+    comName: "Vermilion Flycatcher",
+    county: "Santa Clara",
+    createdAt: new Date(NOW),
+    howMany: 1,
+    isPrivate: false,
+    locationName: "Test Hotspot",
+    locId: "L001",
+    obsDt: new Date(NOW - MINUTE_MS),
+    photoCount: 2,
+    recentlyConfirmed: true,
+    sciName: "Pyrocephalus rubinus",
+    speciesCode: "verfly",
+    state: "California",
+    subId: "S001",
+    videoCount: 3,
+  };
+  const pending = [
+    alert,
+    { ...alert, obsDt: new Date(NOW), subId: "S002" },
+    { ...alert, channelId: "CH2" },
+    {
+      ...alert,
+      audioCount: 0,
+      isPrivate: true,
+      locId: "L002",
+      photoCount: 0,
+      recentlyConfirmed: false,
+      videoCount: 0,
+    },
+  ];
+
+  const legacy = planLegacyAlerts(pending).map((plan) => ({
+    ...plan,
+    message: {
+      embeds: plan.message.embeds?.map((embed) =>
+        (embed as EmbedBuilder).toJSON(),
+      ),
+    },
+  }));
+  expect(planEBirdAlerts(pending)).toEqual(legacy);
+});
+
+describe("Effect dispatch worker", () => {
+  let db: DrizzleService;
+  let pool: Pool;
+
+  beforeAll(async () => {
+    ({ db, pool } = await createTestDb());
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+  });
+
+  beforeEach(async () => {
+    await truncateAll(db);
+    await seedLocation(db);
+  });
+
+  const outcomes = () =>
+    db.db
+      .select({
+        alertId: deliveries.alertId,
+        channelId: deliveries.channelId,
+        detail: deliveries.detail,
+        status: deliveries.status,
+      })
+      .from(deliveries)
+      .orderBy(asc(deliveries.channelId), asc(deliveries.alertId));
+
+  const withWorker = (
+    send: (attempt: Attempt) => Effect.Effect<void, unknown>,
+    exercise: (worker: {
+      attempts: Attempt[];
+      wake: Effect.Effect<void>;
+      completedPass: Effect.Effect<void>;
+      readCount: () => number;
+    }) => Effect.Effect<void>,
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const passes = yield* Queue.unbounded<void>();
+        const attempts: Attempt[] = [];
+        let reads = 0;
+        const queue = yield* AlertQueue;
+        const worker = DispatchWorkerLive.pipe(
+          Layer.provide(
+            Layer.succeed(AlertQueue, {
+              ...queue,
+              pendingEBirdAlerts: (since) =>
+                Effect.sync(() => {
+                  reads++;
+                }).pipe(Effect.andThen(queue.pendingEBirdAlerts(since))),
+              sweepExpired: (before, floor) =>
+                queue
+                  .sweepExpired(before, floor)
+                  .pipe(Effect.tap(() => Queue.offer(passes, undefined))),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(AlertSender, {
+              send: (channelId, message) =>
+                Effect.suspend(() => {
+                  const attempt = { channelId, message };
+                  attempts.push(attempt);
+                  return send(attempt);
+                }),
+            }),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const { wake } = yield* DispatchWorker;
+          yield* exercise({
+            attempts,
+            completedPass: Queue.take(passes),
+            readCount: () => reads,
+            wake,
+          });
+        }).pipe(Effect.provide(worker));
+      }).pipe(
+        Effect.provideService(Metric.MetricRegistry, new Map()),
+        Effect.provide(TestClock.layer()),
+        Effect.provide(
+          AlertQueueLive.pipe(
+            Layer.provide(DatabaseLive),
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  DATABASE_URL: pool.options.connectionString,
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+  it("records sent and permanent failures, deactivates unknown channels, and retries a transient channel on recovery", async () => {
+    const sentAt = new Date(NOW);
+    await seedObservation(db, { createdAt: sentAt, photoCount: 2 });
+    await seedObservation(db, { createdAt: sentAt, subId: "S002" });
+    for (const channelId of [
+      "send",
+      "gone",
+      "access",
+      "permissions",
+      "retry",
+    ]) {
+      await seedSubscription(db, { channelId });
+    }
+    await seedSubscription(db, {
+      channelId: "gone",
+      countyCode: "*",
+      stateCode: "US-OR",
+    });
+
+    let transient = true;
+    await withWorker(
+      ({ channelId }) => {
+        switch (channelId) {
+          case "gone":
+            return Effect.fail(discordFailure(10003));
+          case "access":
+            return Effect.fail(discordFailure(50001));
+          case "permissions":
+            return Effect.fail(discordFailure(50013));
+          case "retry":
+            return transient ? Effect.fail(discordFailure(0)) : Effect.void;
+          default:
+            return Effect.void;
+        }
+      },
+      ({ attempts, completedPass, wake }) =>
+        Effect.gen(function* () {
+          yield* wake;
+          yield* completedPass;
+
+          expect(attempts.map(({ channelId }) => channelId).sort()).toEqual([
+            "access",
+            "gone",
+            "permissions",
+            "retry",
+            "send",
+          ]);
+          const sent = attempts.find(({ channelId }) => channelId === "send");
+          const embed = sent?.message.embeds?.[0];
+          expect(embed?.title).toBe("Vermilion Flycatcher - Santa Clara");
+          expect(embed?.fields?.[0].value).toContain("👥 2 new report(s)");
+          expect(embed?.fields?.[0].value).toContain("📷 2 photo(s)");
+          const firstPass = yield* Effect.promise(outcomes);
+          expect(
+            firstPass.map(({ channelId, status, detail }) => [
+              channelId,
+              status,
+              detail,
+            ]),
+          ).toEqual([
+            ["access", "failed", "discord:50001"],
+            ["access", "failed", "discord:50001"],
+            ["gone", "failed", "discord:10003"],
+            ["gone", "failed", "discord:10003"],
+            ["permissions", "failed", "discord:50013"],
+            ["permissions", "failed", "discord:50013"],
+            ["send", "sent", null],
+            ["send", "sent", null],
+          ]);
+          const subscriptions = yield* Effect.promise(() =>
+            db.db.select().from(channelEBirdSubscriptions),
+          );
+          expect(
+            subscriptions
+              .filter(({ active }) => !active)
+              .map(({ channelId }) => channelId),
+          ).toEqual(["gone", "gone"]);
+
+          transient = false;
+          yield* TestClock.adjust("1 minute");
+          yield* completedPass;
+          expect(attempts.map(({ channelId }) => channelId).slice(5)).toEqual([
+            "retry",
+          ]);
+          const retried = yield* Effect.promise(outcomes);
+          expect(
+            retried.filter(({ channelId }) => channelId === "retry"),
+          ).toEqual([
+            {
+              alertId: "verfly:S001",
+              channelId: "retry",
+              detail: null,
+              status: "sent",
+            },
+            {
+              alertId: "verfly:S002",
+              channelId: "retry",
+              detail: null,
+              status: "sent",
+            },
+          ]);
+        }),
+    );
+  });
+
+  it("expires eligible alerts at the window boundary with no send, while excluding stale and filtered rows", async () => {
+    await seedSubscription(db);
+    await seedFilter(db, { commonName: "Filtered bird" });
+    await seedObservation(db, { createdAt: new Date(NOW - 15 * MINUTE_MS) });
+    await seedObservation(db, {
+      createdAt: new Date(NOW - (15 + 7 * 24 * 60) * MINUTE_MS),
+      subId: "FLOOR",
+    });
+    await seedObservation(db, {
+      comName: "Filtered bird",
+      createdAt: new Date(NOW - 15 * MINUTE_MS),
+      speciesCode: "filter",
+      subId: "FILTERED",
+    });
+
+    await withWorker(
+      () => Effect.void,
+      ({ attempts, completedPass, wake }) =>
+        Effect.gen(function* () {
+          yield* wake;
+          yield* completedPass;
+          yield* wake;
+          yield* completedPass;
+          expect(attempts).toEqual([]);
+          expect(yield* Effect.promise(outcomes)).toEqual([
+            {
+              alertId: "verfly:S001",
+              channelId: "CH1",
+              detail: null,
+              status: "expired",
+            },
+          ]);
+        }),
+    );
+  });
+
+  it("leaves a successful transmission pending when its ledger write fails, then retries the send", async () => {
+    await seedSubscription(db);
+    await seedObservation(db, { createdAt: new Date(NOW) });
+    await db.db.execute(
+      sql`ALTER TABLE deliveries ADD CONSTRAINT test_reject_sent CHECK (status <> 'sent')`,
+    );
+    try {
+      await withWorker(
+        () => Effect.void,
+        ({ attempts, completedPass, wake }) =>
+          Effect.gen(function* () {
+            yield* wake;
+            yield* completedPass;
+            expect(attempts).toHaveLength(1);
+            expect(yield* Effect.promise(outcomes)).toEqual([]);
+            expect((yield* Metric.value(sentAlerts)).count).toBe(0);
+            yield* Effect.promise(() =>
+              db.db.execute(
+                sql`ALTER TABLE deliveries DROP CONSTRAINT test_reject_sent`,
+              ),
+            );
+            yield* TestClock.adjust("1 minute");
+            yield* completedPass;
+            expect(attempts).toHaveLength(2);
+            expect((yield* Metric.value(sentAlerts)).count).toBe(1);
+            expect(yield* Effect.promise(outcomes)).toEqual([
+              {
+                alertId: "verfly:S001",
+                channelId: "CH1",
+                detail: null,
+                status: "sent",
+              },
+            ]);
+          }),
+      );
+    } finally {
+      await db.db.execute(
+        sql`ALTER TABLE deliveries DROP CONSTRAINT IF EXISTS test_reject_sent`,
+      );
+    }
+  });
+
+  it("serializes a slow pass and coalesces ingest wakes and recovery ticks into one follow-up", async () => {
+    await seedSubscription(db);
+    await seedObservation(db, { createdAt: new Date(NOW) });
+    const firstSend = Deferred.makeUnsafe<void>();
+    const releaseSend = Deferred.makeUnsafe<void>();
+    let sends = 0;
+
+    await withWorker(
+      () =>
+        ++sends === 1
+          ? Deferred.succeed(firstSend, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseSend)),
+            )
+          : Effect.void,
+      ({ attempts, completedPass, readCount, wake }) =>
+        Effect.gen(function* () {
+          yield* wake;
+          yield* Deferred.await(firstSend);
+
+          // This row arrives after pass one read its snapshot. An ingest
+          // wake should make the next pass see it as soon as pass one ends.
+          yield* Effect.promise(() =>
+            seedObservation(db, { createdAt: new Date(NOW), subId: "DURING" }),
+          );
+          yield* wake;
+          yield* wake;
+          yield* TestClock.adjust("1 minute");
+          expect(readCount()).toBe(1);
+          expect(attempts).toHaveLength(1);
+          expect(yield* Effect.promise(outcomes)).toEqual([]);
+
+          yield* Deferred.succeed(releaseSend, undefined);
+          yield* completedPass;
+          yield* completedPass;
+          yield* Effect.yieldNow;
+          expect(readCount()).toBe(2);
+          expect(attempts).toHaveLength(2);
+          expect(yield* Effect.promise(outcomes)).toEqual([
+            {
+              alertId: "verfly:DURING",
+              channelId: "CH1",
+              detail: null,
+              status: "sent",
+            },
+            {
+              alertId: "verfly:S001",
+              channelId: "CH1",
+              detail: null,
+              status: "sent",
+            },
+          ]);
+
+          // Recovery still drains the same worker after the queued wake.
+          yield* TestClock.adjust("1 minute");
+          yield* completedPass;
+          expect(readCount()).toBe(3);
+          expect(attempts).toHaveLength(2);
+        }),
+    );
+  });
+});

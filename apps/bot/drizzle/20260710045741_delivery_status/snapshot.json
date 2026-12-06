@@ -1,0 +1,110 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "06794336-5200-481f-a373-e77b979103a2",
+  "prevIds": [
+    "2a7705ac-a963-4ecf-be4d-2ce8c263f2d9"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "deliveries",
+        "detail"
+      ],
+      "writes": [
+        "s|col|public.deliveries.detail",
+        "n|col|public.deliveries.detail",
+        "e|col|public.deliveries.detail"
+      ],
+      "reads": [
+        "n|tbl|public.deliveries",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "deliveries",
+        "status"
+      ],
+      "writes": [
+        "s|col|public.deliveries.status",
+        "n|col|public.deliveries.status",
+        "e|col|public.deliveries.status"
+      ],
+      "reads": [
+        "n|tbl|public.deliveries",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "add_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "deliveries"
+      ],
+      "writes": [
+        "s|ck|public.deliveries.deliveries_status_check",
+        "n|ck|public.deliveries.deliveries_status_check",
+        "e|ck|public.deliveries.deliveries_status_check",
+        "n|con|public.deliveries.deliveries_status_check"
+      ],
+      "reads": [
+        "n|tbl|public.deliveries",
+        "n|sch|public",
+        "n|col|public.deliveries.status"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deliveries",
+        "name": "detail",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deliveries",
+        "name": "status",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'sent'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "deliveries",
+        "name": "deliveries_status_check",
+        "value": "\"deliveries\".\"status\" in ('sent', 'failed', 'expired', 'suppressed')",
+        "entityType": "checks"
+      }
+    }
+  ]
+}
