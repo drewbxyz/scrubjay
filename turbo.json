@@ -68,7 +68,6 @@
       "persistent": true
     },
     "test": {
-      "cache": false,
       "dependsOn": ["^build"]
     }
   },
