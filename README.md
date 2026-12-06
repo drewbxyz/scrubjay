@@ -40,7 +40,9 @@ pnpm --filter bot db:migrate
 pnpm dev
 ```
 
-`pnpm dev` starts both apps, waits for the local eBird test API on port 8080, and reloads on code changes. It uses the mock eBird credentials and the Discord token and database from the bot environment.
+`pnpm dev` runs the bot and local test API together and reloads on code changes. The example environment points the bot at the local test API on port 8080.
+
+If your test API is already running elsewhere, set `EBIRD_BASE_URL` and `EBIRD_TOKEN` in `apps/bot/.env` for that service and run `pnpm dev:bot`. This watches only the bot and its workspace dependencies.
 
 `pnpm start` runs the bot on its own with your configured eBird endpoint. Turbo builds the bot and its dependencies first. The bot and migration command both read `apps/bot/.env`. Exported settings override the file. The health endpoint is `GET /health` on port 3000 by default.
 
@@ -54,7 +56,7 @@ Point `DATABASE_URL` at the Effect bot’s own database. For local development, 
 
 The bot serves `GET /health` and manages channel subscriptions and filters through Discord. Optional telemetry export is documented in [OBSERVABILITY.md](OBSERVABILITY.md).
 
-The Effect bot polls eBird every 15 minutes. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
+The Effect bot polls eBird every 15 minutes by default. For one-minute test polls, set `EBIRD_POLL_CRON="* * * * *"` in `apps/bot/.env` and restart the bot. After each successful regional poll it wakes dispatch immediately. See [Effect bot delivery](docs/event-driven-dispatch.md).
 
 ## Deploying the Effect bot
 

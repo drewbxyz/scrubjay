@@ -1,8 +1,19 @@
 import { createServer } from "node:http";
-import { NodeHttpServer, NodeRuntime } from "@effect/platform-node";
+import {
+  NodeFileSystem,
+  NodeHttpServer,
+  NodeRuntime,
+} from "@effect/platform-node";
 import { DiscordGatewayLayer } from "@scrubjay/discord/DiscordGateway";
 import * as Otel from "@scrubjay/shared/Otel";
-import { Config, Layer, Logger, References } from "effect";
+import {
+  Config,
+  ConfigProvider,
+  Effect,
+  Layer,
+  Logger,
+  References,
+} from "effect";
 import { BotLive } from "./Bot.ts";
 import { DatabaseLive } from "./db/Database.ts";
 
@@ -38,10 +49,20 @@ const ServerLive = NodeHttpServer.layerConfig(createServer, {
   port: Config.Port("PORT").pipe(Config.withDefault(3000)),
 });
 
+const DotEnvLive = ConfigProvider.layerAdd(
+  ConfigProvider.fromDotEnv().pipe(
+    Effect.catchIf(
+      (error) => error.reason._tag === "NotFound",
+      () => Effect.succeed(ConfigProvider.fromUnknown({})),
+    ),
+  ),
+).pipe(Layer.provide(NodeFileSystem.layer));
+
 const MainLive = BotLive.pipe(
   Layer.provide([DatabaseLive, DiscordGatewayLayer, ServerLive]),
   Layer.provide(Otel.layer("scrubjay-discord")),
   Layer.provide([LogLevelLive, Logger.layer([Logger.consoleJson])]),
+  Layer.provide(DotEnvLive),
 );
 
 NodeRuntime.runMain(Layer.launch(MainLive));

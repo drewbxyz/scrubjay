@@ -70,19 +70,20 @@ describe("Effect worker startup", () => {
   });
 
   const send = vi.fn(() => Effect.void);
-  const config = (ebirdBaseUrl: string) =>
+  const config = (ebirdBaseUrl: string, pollCron?: string) =>
     ConfigProvider.layer(
       ConfigProvider.fromUnknown({
         DATABASE_URL: pool.options.connectionString,
         EBIRD_BASE_URL: ebirdBaseUrl,
+        ...(pollCron && { EBIRD_POLL_CRON: pollCron }),
         EBIRD_TOKEN: "test-api-key",
       }),
     );
-  const workerLayer = (ebirdBaseUrl = baseUrl) =>
+  const workerLayer = (ebirdBaseUrl = baseUrl, pollCron?: string) =>
     WorkersLive.pipe(
       Layer.provide([AlertQueueLive, HealthStateLive, EBirdClient.layer]),
       Layer.provide([DatabaseLive, Layer.succeed(AlertSender, { send })]),
-      Layer.provide(config(ebirdBaseUrl)),
+      Layer.provide(config(ebirdBaseUrl, pollCron)),
     );
 
   beforeAll(async () => {
@@ -147,6 +148,28 @@ describe("Effect worker startup", () => {
     expect(ledger).toHaveLength(rows.length);
     expect(ledger.every(({ status }) => status === "suppressed")).toBe(true);
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("dispatches at the next minute when EBIRD_POLL_CRON is overridden", async () => {
+    const quarter = 15 * 60_000;
+    const lastQuarter = Math.floor(Date.now() / quarter) * quarter;
+    await Effect.runPromise(
+      TestClock.setTime(lastQuarter + 30_000).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* Workers;
+            yield* TestClock.adjust("29 seconds");
+            expect(requests).toHaveLength(1);
+            expect(send).not.toHaveBeenCalled();
+            yield* TestClock.adjust("1 second");
+            yield* Effect.promise(() =>
+              vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1)),
+            );
+          }).pipe(Effect.provide(workerLayer(baseUrl, "* * * * *"))),
+        ),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
   });
 
   it("suppresses every startup batch and dispatches a region while the next poll is blocked", async () => {

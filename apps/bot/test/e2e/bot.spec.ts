@@ -128,23 +128,27 @@ it("boots the compiled bot, suppresses startup observations, handles Discord eve
       throw new Error("Missing health port");
     const healthUrl = `http://127.0.0.1:${socketAddress.port}/health`;
 
-    child = spawn(process.execPath, ["--enable-source-maps", "dist/main.js"], {
-      cwd: new URL("../../", import.meta.url),
-      env: {
-        DATABASE_URL: pool.options.connectionString,
-        DEVELOPMENT_GUILD_ID: guildId,
-        DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
-        DISCORD_BOT_TOKEN: token,
-        DISCORD_GATEWAY_URL: gatewayUrl,
-        EBIRD_BASE_URL: fixtureUrl,
-        EBIRD_TOKEN: ebirdToken,
-        OTEL_LOGS_EXPORTER: "none",
-        OTEL_METRICS_EXPORTER: "none",
-        OTEL_TRACES_EXPORTER: "none",
-        PORT: String(socketAddress.port),
+    child = spawn(
+      process.execPath,
+      ["--enable-source-maps", "../../dist/main.js"],
+      {
+        cwd: new URL(".", import.meta.url),
+        env: {
+          DATABASE_URL: pool.options.connectionString,
+          DEVELOPMENT_GUILD_ID: guildId,
+          DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
+          DISCORD_BOT_TOKEN: token,
+          DISCORD_GATEWAY_URL: gatewayUrl,
+          EBIRD_BASE_URL: fixtureUrl,
+          EBIRD_TOKEN: ebirdToken,
+          OTEL_LOGS_EXPORTER: "none",
+          OTEL_METRICS_EXPORTER: "none",
+          OTEL_TRACES_EXPORTER: "none",
+          PORT: String(socketAddress.port),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
       },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    );
     closed = once(child, "close");
     const output: string[] = [];
     child.stdout?.on("data", (chunk) => output.push(String(chunk)));

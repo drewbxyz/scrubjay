@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Metric, Schedule, Semaphore } from "effect";
+import { Config, Context, Cron, Effect, Layer, Metric, Schedule, Semaphore } from "effect";
 import { alertOutcomes } from "./dispatch/AlertMetrics.ts";
 import { AlertQueue } from "./dispatch/AlertQueue.ts";
 import {
@@ -35,6 +35,10 @@ const BootstrapLive = Layer.effectDiscard(
 );
 
 const make = Effect.gen(function* () {
+  const expression = yield* Config.String("EBIRD_POLL_CRON").pipe(
+    Config.withDefault("*/15 * * * *"),
+  );
+  const pollCron = yield* Effect.fromResult(Cron.parse(expression));
   const ingestRegions = yield* Ingest;
   const prune = yield* Retention;
   const dispatch = yield* DispatchWorker;
@@ -48,7 +52,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) =>
         Effect.logError("eBird ingest tick failed", error),
       ),
-      Effect.schedule(Schedule.cron("*/15 * * * *")),
+      Effect.schedule(Schedule.cron(pollCron)),
       Effect.orDie,
     ),
   );

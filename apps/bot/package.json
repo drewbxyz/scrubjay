@@ -22,7 +22,6 @@
     "pg": "^8.23.1",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
-    "wait-on": "^9.5.1",
     "ws": "^8.23.1"
   },
   "files": [
@@ -39,8 +38,8 @@
     "db:check": "drizzle-kit check",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "dev": "wait-on --timeout 30000 http-get://127.0.0.1:8080/health && EBIRD_BASE_URL=http://127.0.0.1:8080 EBIRD_TOKEN=test-api-key pnpm start",
-    "start": "node --env-file-if-exists=.env --enable-source-maps dist/main.js",
+    "dev": "pnpm start",
+    "start": "node --enable-source-maps dist/main.js",
     "test": "vitest run --project unit",
     "test:cov": "vitest run --coverage --project unit --project integration",
     "test:e2e": "vitest run --project e2e",
