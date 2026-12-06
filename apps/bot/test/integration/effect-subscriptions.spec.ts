@@ -882,6 +882,7 @@ describe("Effect subscription operations and Discord interactions", () => {
       runDatabase(
         handleFilterReaction("bot-id", threshold, event).pipe(
           Effect.provideService(DiscordREST, rest),
+          Effect.provideService(Taxonomy, { entries: () => new Map() }),
         ),
       );
 
@@ -920,5 +921,58 @@ describe("Effect subscription operations and Discord interactions", () => {
     expect(await runDatabase(addChannelFilter(channelId, flycatcher))).toBe(
       false,
     );
+  });
+
+  it.each([
+    {
+      catalog: [],
+      expected: "verfly",
+      footer: { text: "eBird taxon: verfly" },
+    },
+    { catalog: [flycatcher], expected: "verfly", footer: undefined },
+    {
+      catalog: [flycatcher, { ...flycatcher, speciesCode: "other" }],
+      expected: undefined,
+      footer: undefined,
+    },
+  ])("resolves reactions after observation retention with footer $footer and expected code $expected", async ({
+    footer,
+    catalog,
+    expected,
+  }) => {
+    await seedSubscription(db, { channelId });
+    getMessage.mockImplementationOnce(() =>
+      Effect.succeed({
+        author: { id: "bot-id" },
+        embeds: [
+          {
+            footer,
+            title: "Vermilion Flycatcher - Santa Clara",
+            url: "https://ebird.org/checklist/S001",
+          },
+        ],
+        reactions: [{ count: 3, emoji: { name: "👎" } }],
+      }),
+    );
+    const reaction = {
+      channel_id: channelId,
+      emoji: { name: "👎" },
+      member: { user: { bot: false } },
+      message_id: "message-id",
+    } as Discord.GatewayMessageReactionAddDispatchData;
+    await runDatabase(
+      handleFilterReaction("bot-id", 3, reaction).pipe(
+        Effect.provideService(DiscordREST, rest),
+        Effect.provideService(Taxonomy, {
+          entries: () =>
+            new Map(catalog.map((taxon) => [taxon.speciesCode, taxon])),
+        }),
+      ),
+    );
+    const { rows } = await pool.query(
+      "select species_code from filtered_species where channel_id = $1",
+      [channelId],
+    );
+    expect(rows).toEqual(expected ? [{ species_code: expected }] : []);
   });
 });
