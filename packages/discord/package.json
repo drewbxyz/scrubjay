@@ -8,7 +8,8 @@
   "description": "",
   "devDependencies": {
     "@scrubjay/typescript-config": "workspace:*",
-    "typescript": "^5.9.3"
+    "@types/node": "^26.6.5",
+    "typescript": "catalog:"
   },
   "exports": {
     "./DiscordGateway": "./dist/DiscordGateway.js"

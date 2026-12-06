@@ -12,10 +12,12 @@
     "outDir": "${configDir}/dist",
     "resolveJsonModule": true,
     "rewriteRelativeImportExtensions": true,
+    "rootDir": "${configDir}/src",
     "skipLibCheck": true,
     "sourceMap": true,
     "strict": true,
     "target": "es2022",
+    "types": ["node"],
     "verbatimModuleSyntax": true
   },
   "include": ["${configDir}/src/**/*"]

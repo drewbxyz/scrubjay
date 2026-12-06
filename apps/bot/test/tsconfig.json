@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "noEmit": true,
-    "types": ["node"]
+    "rootDir": "../.."
   },
   "extends": "@scrubjay/typescript-config/base.json",
   "include": ["**/*.ts"]
