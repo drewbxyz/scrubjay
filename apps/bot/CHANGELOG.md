@@ -1,5 +1,13 @@
 # bot
 
+## 0.4.3
+
+### Patch Changes
+
+- 5473be0: Poll up to two eBird states concurrently during scheduled ingest. Keep new alerts eligible for dispatch when a state's request was deferred by the eBird rate-limit cooldown.
+- b822d5a: Export the last successful ingest timestamp for each active eBird region, including a distinct value for regions awaiting their first successful ingest.
+- 101d9a6: Record eBird response timing and observation counts in ingest traces, and group decoding, transformation, database row preparation, and the transaction by region.
+
 ## 0.4.2
 
 ### Patch Changes
