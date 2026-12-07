@@ -77,41 +77,49 @@ const make = Effect.gen(function* () {
 
   const save = (region: string, batch: Observation[], recovering = false) =>
     Effect.gen(function* () {
-      const locationRows = [
-        ...new Map(
-          batch.map((data) => [
-            data.locId,
-            {
-              county: data.county,
-              countyCode: data.countyCode,
-              id: data.locId,
-              isPrivate: data.isPrivate,
-              lat: data.lat,
-              lng: data.lng,
-              name: data.locationName,
-              state: data.state,
-              stateCode: data.stateCode,
-            },
-          ]),
-        ).values(),
-      ];
+      const { locationRows, observationRows } = yield* Effect.sync(() => {
+        const locationRows = [
+          ...new Map(
+            batch.map((data) => [
+              data.locId,
+              {
+                county: data.county,
+                countyCode: data.countyCode,
+                id: data.locId,
+                isPrivate: data.isPrivate,
+                lat: data.lat,
+                lng: data.lng,
+                name: data.locationName,
+                state: data.state,
+                stateCode: data.stateCode,
+              },
+            ]),
+          ).values(),
+        ];
 
-      const observationRows = batch.map((data) => ({
-        audioCount: data.audioCount,
-        comName: data.comName,
-        hasComments: data.hasComments,
-        howMany: data.howMany,
-        locId: data.locId,
-        obsDt: data.obsDt,
-        obsReviewed: data.obsReviewed,
-        obsValid: data.obsValid,
-        photoCount: data.photoCount,
-        presenceNoted: data.presenceNoted,
-        sciName: data.sciName,
-        speciesCode: data.speciesCode,
-        subId: data.subId,
-        videoCount: data.videoCount,
-      }));
+        const observationRows = batch.map((data) => ({
+          audioCount: data.audioCount,
+          comName: data.comName,
+          hasComments: data.hasComments,
+          howMany: data.howMany,
+          locId: data.locId,
+          obsDt: data.obsDt,
+          obsReviewed: data.obsReviewed,
+          obsValid: data.obsValid,
+          photoCount: data.photoCount,
+          presenceNoted: data.presenceNoted,
+          sciName: data.sciName,
+          speciesCode: data.speciesCode,
+          subId: data.subId,
+          videoCount: data.videoCount,
+        }));
+
+        return { locationRows, observationRows };
+      }).pipe(
+        Effect.withSpan("ingest prepare database rows", {
+          attributes: { "ebird.observation_count": batch.length, region },
+        }),
+      );
 
       const lastUpdated = new Date(yield* Clock.currentTimeMillis);
       return yield* db.transaction((tx) =>
