@@ -1,5 +1,11 @@
 # bot
 
+## 0.4.2
+
+### Patch Changes
+
+- 18f4f1c: Poll up to two eBird states concurrently during scheduled ingest. Keep new alerts eligible for dispatch when a state's request was deferred by the eBird rate-limit cooldown.
+
 ## 0.4.1
 
 ### Patch Changes
