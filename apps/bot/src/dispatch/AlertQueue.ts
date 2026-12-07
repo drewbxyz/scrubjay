@@ -1,8 +1,9 @@
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
-import { Array as Arr, Context, Effect, Layer } from "effect";
+import { Array as Arr, Clock, Context, Effect, Layer } from "effect";
 import {
   activeChannelSubscriptions,
+  alertId,
   deliveryMatch,
   subscriptionMatch,
 } from "../db/AlertMatch.js";
@@ -13,6 +14,7 @@ import {
   type DeliveryStatus,
   deliveries,
   filteredSpecies,
+  initializedEBirdRegions,
   locations,
   observations,
 } from "../db/schema.js";
@@ -23,6 +25,8 @@ export const DISPATCH_WINDOW_MS = 15 * 60 * 1000;
 const CONFIRMED_WINDOW_DAYS = 7;
 export const PENDING_ALERT_LIMIT = 5_000;
 const DELIVERY_BATCH_SIZE = 1_000;
+const RESTART_RECOVERY_WINDOW_MS = 30 * 60_000;
+const RESTART_ALERT_CAP = 5;
 
 const confirmedObservation = alias(observations, "confirmed_obs");
 const unread = and(
@@ -153,6 +157,80 @@ const make = Effect.gen(function* () {
   const pendingPage = (since: Date, after?: PendingAlertCursor) =>
     selectPending(db, since, { after });
 
+  const finishBootstrap = (regions: string[]) =>
+    db.transaction((tx) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const completedAt = new Date(now);
+        const successfulRegions = inArray(
+          initializedEBirdRegions.stateCode,
+          regions,
+        );
+        const recoverable = and(
+          successfulRegions,
+          gte(
+            initializedEBirdRegions.lastSuccessfulPollAt,
+            new Date(now - RESTART_RECOVERY_WINDOW_MS),
+          ),
+          lte(initializedEBirdRegions.lastSuccessfulPollAt, completedAt),
+          gt(observations.createdAt, new Date(now - DISPATCH_WINDOW_MS)),
+        );
+        const pending = tx
+          .selectDistinct({
+            alertId: alertId.as("alert_id"),
+            channelId: channelEBirdSubscriptions.channelId,
+            recoverable: sql<boolean>`(${recoverable}) IS TRUE`.as(
+              "recoverable",
+            ),
+          })
+          .from(observations)
+          .innerJoin(locations, eq(locations.id, observations.locId))
+          .innerJoin(channelEBirdSubscriptions, subscriptionMatch)
+          .leftJoin(
+            initializedEBirdRegions,
+            eq(initializedEBirdRegions.stateCode, locations.stateCode),
+          )
+          .leftJoin(
+            filteredSpecies,
+            filterMatchesObservation(channelEBirdSubscriptions.channelId),
+          )
+          .leftJoin(deliveries, deliveryMatch)
+          .where(unread);
+
+        const { rows } = yield* tx.execute<{
+          recovering: boolean;
+          suppressed: number;
+        }>(sql`
+          WITH startup_pending AS (${pending}),
+          pending_by_channel AS (
+            SELECT *, count(*) FILTER (WHERE recoverable) OVER (PARTITION BY channel_id) AS recovery_count
+            FROM startup_pending
+          ), suppressed AS (
+            INSERT INTO ${deliveries} (alert_id, channel_id, alert_kind, status)
+            SELECT alert_id, channel_id, 'ebird', 'suppressed'
+            FROM pending_by_channel
+            WHERE NOT recoverable OR recovery_count > ${RESTART_ALERT_CAP}
+            ON CONFLICT DO NOTHING
+            RETURNING 1
+          )
+          SELECT EXISTS (
+            SELECT 1 FROM pending_by_channel
+            WHERE recoverable AND recovery_count <= ${RESTART_ALERT_CAP}
+          ) AS recovering,
+          (SELECT count(*)::int FROM suppressed) AS suppressed
+        `);
+
+        // Advance the checkpoints only after the backlog decision is durable.
+        if (regions.length > 0) {
+          yield* tx
+            .update(initializedEBirdRegions)
+            .set({ lastSuccessfulPollAt: completedAt })
+            .where(successfulRegions);
+        }
+        return rows[0] ?? { recovering: false, suppressed: 0 };
+      }),
+    );
+
   const recordChannelGone = (
     channelId: string,
     alerts: readonly AlertRef[],
@@ -165,6 +243,7 @@ const make = Effect.gen(function* () {
     );
 
   return {
+    finishBootstrap,
     pendingEBirdAlerts,
     pendingPage,
     record: (

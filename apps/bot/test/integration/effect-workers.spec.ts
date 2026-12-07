@@ -49,6 +49,7 @@ describe("Effect worker startup", () => {
   let beforeResponse = (_url: URL): void | Promise<void> => {};
   let responseStatus = 200;
   let respondEmpty = false;
+  let snapshot: ReturnType<typeof observation>[] | undefined;
 
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", baseUrl);
@@ -67,12 +68,12 @@ describe("Effect worker startup", () => {
       JSON.stringify(
         respondEmpty || url.pathname.includes("/US-OR/")
           ? []
-          : [observation(`poll-${sequence}`)],
+          : (snapshot ?? [observation(`poll-${sequence}`)]),
       ),
     );
   });
 
-  const send = vi.fn(() => Effect.void);
+  const send = vi.fn<typeof AlertSender.Service.send>(() => Effect.void);
   const expectSuppressed = async (count: number) => {
     const rows = await pg.db
       .select({ status: deliveries.status })
@@ -123,7 +124,119 @@ describe("Effect worker startup", () => {
     beforeResponse = () => {};
     responseStatus = 200;
     respondEmpty = false;
+    snapshot = undefined;
     await seedSubscription(pg.db, { countyCode: "*" });
+  });
+
+  const runWorkersAt = <A>(
+    time: number,
+    use: (workers: typeof Workers.Service) => Effect.Effect<A>,
+    pollCron = "0 0 1 1 *",
+  ) =>
+    Effect.runPromise(
+      TestClock.setTime(time).pipe(
+        Effect.andThen(
+          Workers.use(use).pipe(Effect.provide(workerLayer(baseUrl, pollCron))),
+        ),
+        Effect.provide(TestClock.layer()),
+      ),
+    );
+
+  it("recovers quick-restart alerts once and suppresses an oversized channel backlog", async () => {
+    await seedSubscription(pg.db, {
+      channelId: "CH2",
+      countyCode: "US-CA-085",
+    });
+    await runWorkersAt(Date.now() - 40 * 60_000, ({ ingest }) =>
+      Effect.gen(function* () {
+        snapshot = [observation("poll-1")];
+        yield* TestClock.adjust("20 minutes");
+        yield* ingest.pipe(Effect.orDie);
+      }),
+    );
+
+    snapshot = [
+      observation("poll-1"),
+      observation("recover"),
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...observation(`overflow-${i}`),
+        locId: "L002",
+        subnational2Code: "US-CA-001",
+        subnational2Name: "Alameda",
+      })),
+    ];
+    await runWorkersAt(Date.now(), () =>
+      Effect.promise(() =>
+        vi.waitFor(async () => {
+          const rows = await pg.db.select().from(deliveries);
+          expect(
+            rows.filter(({ channelId }) => channelId === "CH1"),
+          ).toHaveLength(7);
+          expect(rows.filter(({ status }) => status === "sent")).toEqual([
+            expect.objectContaining({
+              alertId: "verfly:recover",
+              channelId: "CH2",
+            }),
+          ]);
+          expect(send).toHaveBeenCalledTimes(1);
+          expect(send.mock.calls[0]?.[0]).toBe("CH2");
+          expect(send.mock.calls[0]?.[1].embeds?.[0]?.url).toBe(
+            "https://ebird.org/checklist/recover",
+          );
+        }),
+      ),
+    );
+    await runWorkersAt(Date.now(), ({ ingest }) =>
+      Effect.gen(function* () {
+        yield* ingest.pipe(Effect.orDie);
+        const rows = yield* Effect.promise(() =>
+          pg.db.select().from(deliveries),
+        );
+        expect(rows.filter(({ status }) => status === "sent")).toHaveLength(1);
+        expect(send).toHaveBeenCalledTimes(1);
+      }),
+    );
+  });
+
+  it("suppresses the backlog after three days down and sends the next new alert", async () => {
+    const restartAt = Math.floor(Date.now() / 60_000) * 60_000 + 59_000;
+    await runWorkersAt(restartAt - 3 * 86_400_000, () => Effect.void);
+    snapshot = [observation("poll-1"), observation("downtime")];
+
+    await runWorkersAt(
+      restartAt,
+      () =>
+        Effect.gen(function* () {
+          const startup = yield* Effect.promise(() =>
+            pg.db.select().from(deliveries),
+          );
+          expect(startup).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                alertId: "verfly:downtime",
+                status: "suppressed",
+              }),
+            ]),
+          );
+          expect(send).not.toHaveBeenCalled();
+
+          snapshot?.push(observation("live"));
+          yield* TestClock.adjust("1 second");
+          yield* Effect.promise(() =>
+            vi.waitFor(async () => {
+              const rows = await pg.db.select().from(deliveries);
+              expect(rows.filter(({ status }) => status === "sent")).toEqual([
+                expect.objectContaining({
+                  alertId: "verfly:live",
+                  channelId: "CH1",
+                }),
+              ]);
+              expect(send).toHaveBeenCalledTimes(1);
+            }),
+          );
+        }),
+      "* * * * *",
+    );
   });
 
   it("suppresses the recovery snapshot and dispatches the next observation on the configured cron", async () => {

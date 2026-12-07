@@ -1,0 +1,1 @@
+ALTER TABLE "initialized_ebird_regions" ADD COLUMN "last_successful_poll_at" timestamp;

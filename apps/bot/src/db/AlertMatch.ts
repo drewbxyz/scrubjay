@@ -9,7 +9,7 @@ import {
   observations,
 } from "./schema.js";
 
-const alertId = sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`;
+export const alertId = sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`;
 export const activeChannelSubscriptions = (channelId: string) =>
   and(
     eq(channelEBirdSubscriptions.channelId, channelId),

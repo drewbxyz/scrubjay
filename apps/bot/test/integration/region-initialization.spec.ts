@@ -237,7 +237,7 @@ it("reestablishes a suppressed baseline after a failed bootstrap fetch for an in
   fetchEBird.mockResolvedValueOnce(snapshot());
   await runtime.runPromise(poll);
   expect(await pg.db.select().from(initializedEBirdRegions)).toEqual([
-    { stateCode: "US-CA" },
+    { lastSuccessfulPollAt: expect.any(Date), stateCode: "US-CA" },
   ]);
 
   fetchEBird.mockResolvedValueOnce(new Response(null, { status: 404 }));
