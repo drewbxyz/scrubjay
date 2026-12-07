@@ -40,36 +40,46 @@ const make = Effect.gen(function* () {
       if ((yield* Clock.currentTimeMillis) < rateLimitedUntil) {
         return yield* Effect.fail(new EBirdCooldownError());
       }
-      const data = yield* Effect.tryPromise(async (signal) => {
-        const url = new URL(
-          `/v2/data/obs/${encodeURIComponent(region)}/recent/notable?back=7&detail=full`,
-          baseUrl,
-        );
-        const response = await fetch(url, {
-          headers: { "X-eBirdApiToken": Redacted.value(token) },
-          signal,
-        });
-        if (response.status === 429) {
-          const retryAfter = response.headers.get("Retry-After");
-          await response.body?.cancel();
-          return { retryAfter };
-        }
-        if (!response.ok) {
-          throw new Error(
-            `eBird API returned ${response.status} ${response.statusText}`,
-          );
-        }
-        const payload: unknown = await response.json();
-        if (!Array.isArray(payload)) {
-          throw new Error("eBird API returned a non-array payload");
-        }
-        return payload as readonly unknown[];
-      }).pipe(
-        Effect.timeout("10 seconds"),
-        Effect.withSpan("eBird fetch notable observations", {
-          attributes: { region },
-          kind: "client",
-        }),
+      const data = yield* Effect.useSpan(
+        "eBird fetch notable observations",
+        { attributes: { region }, kind: "client" },
+        (span) =>
+          Effect.tryPromise(async (signal) => {
+            const url = new URL(
+              `/v2/data/obs/${encodeURIComponent(region)}/recent/notable?back=7&detail=full`,
+              baseUrl,
+            );
+            const started = performance.now();
+            const response = await fetch(url, {
+              headers: { "X-eBirdApiToken": Redacted.value(token) },
+              signal,
+            });
+            const headersReceived = performance.now();
+            span.attribute(
+              "ebird.time_to_headers_ms",
+              headersReceived - started,
+            );
+            if (response.status === 429) {
+              const retryAfter = response.headers.get("Retry-After");
+              await response.body?.cancel();
+              return { retryAfter };
+            }
+            if (!response.ok) {
+              throw new Error(
+                `eBird API returned ${response.status} ${response.statusText}`,
+              );
+            }
+            const payload: unknown = await response.json();
+            span.attribute(
+              "ebird.body_and_json_ms",
+              performance.now() - headersReceived,
+            );
+            if (!Array.isArray(payload)) {
+              throw new Error("eBird API returned a non-array payload");
+            }
+            span.attribute("ebird.observation_count", payload.length);
+            return payload as readonly unknown[];
+          }).pipe(Effect.timeout("10 seconds")),
       );
 
       if ("retryAfter" in data) {
@@ -86,11 +96,17 @@ const make = Effect.gen(function* () {
           new Error("eBird API returned 429 Too Many Requests"),
         );
       }
-      return data.map((input) =>
-        Result.mapError(decodeObservation(input), (error) => ({
-          error,
-          input,
-        })),
+      return yield* Effect.sync(() =>
+        data.map((input) =>
+          Result.mapError(decodeObservation(input), (error) => ({
+            error,
+            input,
+          })),
+        ),
+      ).pipe(
+        Effect.withSpan("eBird decode observations", {
+          attributes: { "ebird.observation_count": data.length, region },
+        }),
       );
     });
 

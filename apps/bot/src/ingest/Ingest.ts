@@ -46,7 +46,16 @@ const make = Effect.gen(function* () {
 
   const ingestRegion = (region: string, observations: EBirdObservation[]) =>
     Effect.gen(function* () {
-      const batch = transformObservations(observations);
+      const batch = yield* Effect.sync(() =>
+        transformObservations(observations),
+      ).pipe(
+        Effect.withSpan("ingest transform observations", {
+          attributes: {
+            "ebird.observation_count": observations.length,
+            region,
+          },
+        }),
+      );
       const suppressed = yield* store.save(
         region,
         batch,
@@ -83,10 +92,17 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("No eBird sources configured");
       }
 
-      yield* Effect.forEach(sources, ({ region }) => run(region), {
-        concurrency,
-        discard: true,
-      });
+      yield* Effect.forEach(
+        sources,
+        ({ region }) =>
+          run(region).pipe(
+            Effect.withSpan("ingest region", { attributes: { region } }),
+          ),
+        {
+          concurrency,
+          discard: true,
+        },
+      );
     });
 
   return {
