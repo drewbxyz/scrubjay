@@ -8,7 +8,7 @@ import {
   Schedule,
   Semaphore,
 } from "effect";
-import { alertOutcomes } from "./dispatch/AlertMetrics.ts";
+import { suppressedAlerts } from "./dispatch/AlertMetrics.ts";
 import { AlertQueue } from "./dispatch/AlertQueue.ts";
 import {
   DispatchPassLive,
@@ -16,12 +16,8 @@ import {
   DispatchWorkerLive,
 } from "./dispatch/DispatchWorker.ts";
 import { Ingest, IngestLive } from "./ingest/Ingest.ts";
-import { withJobTelemetry } from "./JobTelemetry.ts";
 import { Retention, RetentionLive } from "./Retention.ts";
-
-const suppressedAlerts = Metric.withAttributes(alertOutcomes, {
-  status: "suppressed",
-});
+import { withJobTelemetry } from "./Telemetry.ts";
 
 const BootstrapLive = Layer.effectDiscard(
   Effect.gen(function* () {
@@ -50,31 +46,31 @@ const make = Effect.gen(function* () {
   );
   const pollCron = yield* Effect.fromResult(Cron.parse(expression));
   const ingestRegions = yield* Ingest;
-  const prune = yield* Retention;
   const dispatch = yield* DispatchWorker;
   const ingestLock = yield* Semaphore.make(1);
-  const ingest = ingestLock.withPermits(1)(
+  const ingest = ingestLock.withPermit(
     ingestRegions.poll(dispatch.wake).pipe(withJobTelemetry("ingest")),
   );
 
-  yield* Effect.forkScoped(
-    ingest.pipe(
+  const prune = yield* Retention;
+  const schedule = <E>(
+    job: string,
+    tick: Effect.Effect<void, E>,
+    cron: ReturnType<typeof Schedule.cron>,
+  ) =>
+    tick.pipe(
       Effect.catch((error) =>
-        Effect.logError("eBird ingest tick failed", error),
+        Effect.logError(`eBird ${job} tick failed`, error),
       ),
-      Effect.schedule(Schedule.cron(pollCron)),
+      Effect.schedule(cron),
       Effect.orDie,
-    ),
-  );
-  yield* Effect.forkScoped(
-    prune.pipe(
-      withJobTelemetry("retention"),
-      Effect.catch((error) =>
-        Effect.logError("eBird retention tick failed", error),
-      ),
-      Effect.schedule(Schedule.cron("17 4 * * *")),
-      Effect.orDie,
-    ),
+      Effect.forkScoped,
+    );
+  yield* schedule("ingest", ingest, Schedule.cron(pollCron));
+  yield* schedule(
+    "retention",
+    prune.pipe(withJobTelemetry("retention")),
+    Schedule.cron("17 4 * * *"),
   );
 
   return { ingest };

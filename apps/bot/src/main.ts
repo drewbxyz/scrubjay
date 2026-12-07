@@ -13,6 +13,7 @@ import {
   Layer,
   Logger,
   References,
+  Struct,
 } from "effect";
 import { BotLive } from "./Bot.ts";
 import { DatabaseLive } from "./db/Database.ts";
@@ -30,10 +31,7 @@ const levels = {
 
 const LogLevelLive = Layer.effect(
   References.MinimumLogLevel,
-  Config.Literals(
-    ["trace", "debug", "info", "warn", "error", "fatal", "silent"],
-    "LOG_LEVEL",
-  ).pipe(
+  Config.Literals(Struct.keys(levels), "LOG_LEVEL").pipe(
     Config.withDefault(undefined),
     Config.flatMap((level) =>
       level

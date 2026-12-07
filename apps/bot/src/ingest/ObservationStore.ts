@@ -1,6 +1,14 @@
-import { and, eq, notExists, or, sql } from "drizzle-orm";
+import { and, eq, notExists, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import { Clock, Context, Effect, Layer } from "effect";
+import {
+  Array as Arr,
+  Clock,
+  Context,
+  Effect,
+  Layer,
+  Record as Rec,
+} from "effect";
+import { deliveryMatch, suppressObservationHistory } from "../db/AlertMatch.js";
 import { Database } from "../db/Database.ts";
 import { lockEBirdRegion } from "../db/EBirdRegionLock.ts";
 import {
@@ -8,7 +16,6 @@ import {
   initializedEBirdRegions,
   locations,
   observations,
-  channelEBirdSubscriptions as subscriptions,
 } from "../db/schema.ts";
 import type { Observation } from "./Observation.ts";
 
@@ -19,191 +26,111 @@ import type { Observation } from "./Observation.ts";
  */
 const CHUNK_SIZE = 1000;
 
-function chunk<T>(rows: T[], size: number): T[][] {
-  const out: T[][] = [];
-  for (let i = 0; i < rows.length; i += size) {
-    out.push(rows.slice(i, i + size));
-  }
-  return out;
-}
-
-// Compare exactly the fields that would be overwritten by the upsert.
-function changedFields<K extends string>(
-  table: Record<K, PgColumn>,
-  keys: K[],
+// Every prepared row has the same fields. Update exactly the payload columns,
+// leaving identity and database-managed timestamps out of the comparison.
+function updateOnChange<K extends string>(
+  table: Record<NoInfer<K>, PgColumn>,
+  fields: Record<K, unknown>,
+  identity: K[],
+  lastUpdated: Date,
 ) {
-  const columns = keys.map((key) => table[key]);
-  const entries = keys.map(
-    (key) => [key, sql`excluded.${sql.identifier(table[key].name)}`] as const,
-  );
-  const current = sql.join(columns, sql`, `);
-  const proposed = sql.join(
-    entries.map(([, value]) => value),
+  const keys = Rec.keys(fields).filter((key) => !identity.includes(key));
+  const current = sql.join(
+    keys.map((key) => table[key]),
     sql`, `,
   );
+  const excluded = Object.fromEntries(
+    keys.map((key) => [key, sql`excluded.${sql.identifier(table[key].name)}`]),
+  );
+  const proposed = sql.join(Object.values(excluded), sql`, `);
   return {
-    set: Object.fromEntries(entries),
+    set: { ...excluded, lastUpdated },
     setWhere: sql`row(${current}) is distinct from row(${proposed})`,
+    target: identity.map((key) => table[key]),
   };
 }
 
-const locationChanges = changedFields(locations, [
-  "county",
-  "countyCode",
-  "isPrivate",
-  "lat",
-  "lng",
-  "name",
-  "state",
-  "stateCode",
-]);
-const observationChanges = changedFields(observations, [
-  "audioCount",
-  "comName",
-  "hasComments",
-  "howMany",
-  "locId",
-  "obsDt",
-  "obsReviewed",
-  "obsValid",
-  "photoCount",
-  "presenceNoted",
-  "sciName",
-  "videoCount",
-]);
-
 const make = Effect.gen(function* () {
   const db = yield* Database;
-
-  const save = (region: string, batch: Observation[], recovering = false) =>
-    Effect.gen(function* () {
+  const save = Effect.fnUntraced(function* (
+    region: string,
+    batch: Observation[],
+    recovering = false,
+  ) {
+    const { locationRows, observationRows } = yield* Effect.sync(() => {
       const locationRows = [
         ...new Map(
-          batch.map((data) => [
-            data.locId,
-            {
-              county: data.county,
-              countyCode: data.countyCode,
-              id: data.locId,
-              isPrivate: data.isPrivate,
-              lat: data.lat,
-              lng: data.lng,
-              name: data.locationName,
-              state: data.state,
-              stateCode: data.stateCode,
-            },
-          ]),
+          batch.map(({ location }) => [location.id, location]),
         ).values(),
       ];
-
-      const observationRows = batch.map((data) => ({
-        audioCount: data.audioCount,
-        comName: data.comName,
-        hasComments: data.hasComments,
-        howMany: data.howMany,
-        locId: data.locId,
-        obsDt: data.obsDt,
-        obsReviewed: data.obsReviewed,
-        obsValid: data.obsValid,
-        photoCount: data.photoCount,
-        presenceNoted: data.presenceNoted,
-        sciName: data.sciName,
-        speciesCode: data.speciesCode,
-        subId: data.subId,
-        videoCount: data.videoCount,
-      }));
-
-      const lastUpdated = new Date(yield* Clock.currentTimeMillis);
-      return yield* db.transaction((tx) =>
-        Effect.gen(function* () {
-          // An empty successful snapshot also initializes the state.
-          yield* tx.execute(lockEBirdRegion(region));
-          const initialized = yield* tx
-            .insert(initializedEBirdRegions)
-            .values({ stateCode: region })
-            .onConflictDoNothing()
-            .returning({ stateCode: initializedEBirdRegions.stateCode });
-
-          for (const rows of chunk(locationRows, CHUNK_SIZE)) {
-            yield* tx
-              .insert(locations)
-              .values(rows)
-              .onConflictDoUpdate({
-                set: { ...locationChanges.set, lastUpdated },
-                setWhere: locationChanges.setWhere,
-                target: [locations.id],
-              });
-          }
-
-          for (const rows of chunk(observationRows, CHUNK_SIZE)) {
-            yield* tx
-              .insert(observations)
-              .values(rows)
-              .onConflictDoUpdate({
-                set: { ...observationChanges.set, lastUpdated },
-                setWhere: observationChanges.setWhere,
-                target: [observations.speciesCode, observations.subId],
-              });
-          }
-
-          const initial = initialized.length > 0;
-          if (!initial && !recovering) return 0;
-
-          const alertId = sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`;
-          // Publish the initial observations and their suppression together.
-          // This also covers observations already stored before a failed bootstrap.
-          const { rowCount } = yield* tx
-            .insert(deliveries)
-            .select(
-              tx
-                .selectDistinct({
-                  alertId: alertId.as("alert_id"),
-                  channelId: subscriptions.channelId,
-                  kind: sql<string>`'ebird'`.as("alert_kind"),
-                  status: sql<"suppressed">`'suppressed'`.as("status"),
-                })
-                .from(observations)
-                .innerJoin(locations, eq(locations.id, observations.locId))
-                .innerJoin(
-                  subscriptions,
-                  and(
-                    eq(subscriptions.stateCode, locations.stateCode),
-                    eq(subscriptions.active, true),
-                    or(
-                      eq(subscriptions.countyCode, locations.countyCode),
-                      eq(subscriptions.countyCode, "*"),
-                    ),
-                  ),
-                )
-                .where(
-                  and(
-                    eq(locations.stateCode, region),
-                    // created_at defaults to the transaction timestamp and is preserved on upsert.
-                    initial
-                      ? notExists(
-                          tx
-                            .select({ recorded: sql`1` })
-                            .from(deliveries)
-                            .where(
-                              and(
-                                eq(deliveries.kind, "ebird"),
-                                eq(
-                                  deliveries.channelId,
-                                  subscriptions.channelId,
-                                ),
-                                eq(deliveries.alertId, alertId),
-                              ),
-                            ),
-                        )
-                      : sql`${observations.createdAt} = CURRENT_TIMESTAMP::timestamp`,
-                  ),
-                ),
-            )
-            .onConflictDoNothing();
-          return rowCount;
-        }),
+      const observationRows = batch.map(
+        ({ location, ...observation }) => observation,
       );
-    });
+      return { locationRows, observationRows };
+    }).pipe(
+      Effect.withSpan("ingest prepare database rows", {
+        attributes: { "ebird.observation_count": batch.length, region },
+      }),
+    );
+
+    const lastUpdated = new Date(yield* Clock.currentTimeMillis);
+    return yield* db.transaction((tx) =>
+      Effect.gen(function* () {
+        // An empty successful snapshot also initializes the state.
+        yield* tx.execute(lockEBirdRegion(region));
+        const initialized = yield* tx
+          .insert(initializedEBirdRegions)
+          .values({ stateCode: region })
+          .onConflictDoNothing()
+          .returning({ stateCode: initializedEBirdRegions.stateCode });
+
+        for (const rows of Arr.chunksOf(locationRows, CHUNK_SIZE)) {
+          yield* tx
+            .insert(locations)
+            .values(rows)
+            .onConflictDoUpdate(
+              updateOnChange(locations, rows[0], ["id"], lastUpdated),
+            );
+        }
+
+        for (const rows of Arr.chunksOf(observationRows, CHUNK_SIZE)) {
+          yield* tx
+            .insert(observations)
+            .values(rows)
+            .onConflictDoUpdate(
+              updateOnChange(
+                observations,
+                rows[0],
+                ["speciesCode", "subId"],
+                lastUpdated,
+              ),
+            );
+        }
+
+        const initial = initialized.length > 0;
+        if (!initial && !recovering) return 0;
+
+        // Publish the initial observations and their suppression together.
+        // This also covers observations already stored before a failed bootstrap.
+        const { rowCount } = yield* suppressObservationHistory(
+          tx,
+          and(
+            eq(locations.stateCode, region),
+            // created_at defaults to the transaction timestamp and is preserved on upsert.
+            initial
+              ? notExists(
+                  tx
+                    .select({ recorded: sql`1` })
+                    .from(deliveries)
+                    .where(deliveryMatch),
+                )
+              : sql`${observations.createdAt} = CURRENT_TIMESTAMP::timestamp`,
+          ),
+        );
+        return rowCount;
+      }),
+    );
+  });
 
   const invalidate = (region: string) =>
     db.transaction((tx) =>

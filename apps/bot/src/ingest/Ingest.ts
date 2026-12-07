@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { Context, Effect, Layer, Metric } from "effect";
 import { Database } from "../db/Database.ts";
 import { channelEBirdSubscriptions } from "../db/schema.ts";
-import { alertOutcomes } from "../dispatch/AlertMetrics.ts";
+import { suppressedAlerts } from "../dispatch/AlertMetrics.ts";
 import { isAllowedEBirdState } from "../ebird/AllowedStates.ts";
 import { HealthState } from "../health/HealthState.ts";
 import { transformObservations } from "./Observation.ts";
@@ -15,15 +15,11 @@ const records = Metric.counter("scrubjay.ingest.records", {
   description: "eBird observations upserted per ingest, by region",
 });
 
-const suppressedAlerts = Metric.withAttributes(alertOutcomes, {
-  status: "suppressed",
-});
-
 const make = Effect.gen(function* () {
   const db = yield* Database;
+  const store = yield* ObservationStore;
   const health = yield* HealthState;
   const client = yield* EBirdClient;
-  const store = yield* ObservationStore;
   const allowsState = yield* isAllowedEBirdState;
 
   const recovering = new Set<string>();
@@ -46,7 +42,16 @@ const make = Effect.gen(function* () {
 
   const ingestRegion = (region: string, observations: EBirdObservation[]) =>
     Effect.gen(function* () {
-      const batch = transformObservations(observations);
+      const batch = yield* Effect.sync(() =>
+        transformObservations(observations),
+      ).pipe(
+        Effect.withSpan("ingest transform observations", {
+          attributes: {
+            "ebird.observation_count": observations.length,
+            region,
+          },
+        }),
+      );
       const suppressed = yield* store.save(
         region,
         batch,
@@ -83,10 +88,17 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("No eBird sources configured");
       }
 
-      yield* Effect.forEach(sources, ({ region }) => run(region), {
-        concurrency,
-        discard: true,
-      });
+      yield* Effect.forEach(
+        sources,
+        ({ region }) =>
+          run(region).pipe(
+            Effect.withSpan("ingest region", { attributes: { region } }),
+          ),
+        {
+          concurrency,
+          discard: true,
+        },
+      );
     });
 
   return {

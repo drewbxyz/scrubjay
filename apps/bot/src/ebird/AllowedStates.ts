@@ -1,4 +1,4 @@
-import { Config, Option, Schema } from "effect";
+import { Config, Schema } from "effect";
 
 export const isAllowedEBirdState = Config.schema(
   Schema.String.check(
@@ -8,14 +8,11 @@ export const isAllowedEBirdState = Config.schema(
   ),
   "EBIRD_ALLOWED_STATES",
 ).pipe(
-  Config.option,
-  Config.map((configured) => {
-    const states = Option.map(
-      configured,
-      (value) =>
-        new Set(value.split(",").map((code) => code.trim().toUpperCase())),
+  Config.map((value) => {
+    const states = new Set(
+      value.split(",").map((code) => code.trim().toUpperCase()),
     );
-    return (stateCode: string) =>
-      Option.isNone(states) || states.value.has(stateCode);
+    return (stateCode: string) => states.has(stateCode);
   }),
+  Config.withDefault(() => true),
 );

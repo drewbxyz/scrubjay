@@ -1,11 +1,18 @@
 import { NodeHttpClient, NodeSocket } from "@effect/platform-node";
+import { DiscordREST } from "dfx";
 import { DiscordIxLive, DispatchHook } from "dfx/gateway";
-import { Config, Effect, Layer, Metric } from "effect";
+import { Config, Context, Effect, Layer, Metric } from "effect";
 import { Socket } from "effect/socket";
 import { DiscordConfigLayer } from "./DiscordConfig.ts";
-import { DiscordApplication } from "./DiscordRest.ts";
 
-export { DiscordApplication } from "./DiscordRest.ts";
+export class DiscordApplication extends Context.Service<DiscordApplication>()(
+  "app/DiscordApplication",
+  {
+    make: DiscordREST.use((rest) => rest.getMyApplication()).pipe(Effect.orDie),
+  },
+) {
+  static readonly layer = Layer.effect(this, this.make);
+}
 
 const reconnects = Metric.counter("scrubjay.discord.gateway.reconnects", {
   description: "Discord gateway reconnect and resume events",

@@ -7,6 +7,9 @@ import { alertSpeciesCode } from "../dispatch/EBirdAlertFormatter.js";
 import { addChannelFilter, isChannelFilterable } from "./Filters.js";
 import { Taxonomy } from "./Taxonomy.js";
 
+const isDownvote = (emoji: { name?: string | null; id?: string | null }) =>
+  emoji.name === "👎" && !emoji.id;
+
 const resolveLegacyAlertCode = Effect.fnUntraced(function* (
   subId: string,
   commonName: string,
@@ -38,7 +41,7 @@ export const handleFilterReaction = (
   reaction: Discord.GatewayMessageReactionAddDispatchData,
 ) =>
   Effect.gen(function* () {
-    if (reaction.emoji.name !== "👎" || reaction.emoji.id) return;
+    if (!isDownvote(reaction.emoji)) return;
     if (reaction.member?.user?.bot) return;
     if (!(yield* isChannelFilterable(reaction.channel_id))) return;
 
@@ -53,9 +56,7 @@ export const handleFilterReaction = (
       reaction.message_id,
     );
     if (message.author.id !== botId) return;
-    const votes = message.reactions?.find(
-      ({ emoji }) => emoji.name === "👎" && !emoji.id,
-    );
+    const votes = message.reactions?.find(({ emoji }) => isDownvote(emoji));
     if ((votes?.count ?? 0) < threshold) {
       return yield* Effect.logDebug(
         "Filter vote added, but count is below threshold",

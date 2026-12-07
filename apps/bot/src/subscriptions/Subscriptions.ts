@@ -1,10 +1,13 @@
-import { and, eq, gt, isNull, ne, notExists, or, sql } from "drizzle-orm";
-import { Data, Effect } from "effect";
+import { and, eq, gt, ne, notExists, sql } from "drizzle-orm";
+import { Clock, Data, Effect } from "effect";
+import {
+  activeChannelSubscriptions,
+  subscriptionMatch,
+  suppressObservationHistory,
+} from "../db/AlertMatch.js";
 import { Database } from "../db/Database.js";
 import { lockEBirdChannel, lockEBirdRegion } from "../db/EBirdRegionLock.js";
 import {
-  deliveries,
-  filteredSpecies,
   initializedEBirdRegions,
   locations,
   observations,
@@ -12,16 +15,10 @@ import {
 } from "../db/schema.js";
 import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
 
-import { filterMatchesObservation } from "../filters/FilterMatch.js";
+import { PAGE_SIZE } from "../Pagination.js";
 
 const REGION_PATTERN = /^[A-Z]{2}(-[A-Z0-9]+){1,2}$/;
 const BACKFILL_WINDOW_MS = 8 * 24 * 60 * 60 * 1000;
-export const PAGE_SIZE = 10;
-
-type SubscriptionKey = Pick<
-  typeof subscriptions.$inferSelect,
-  "channelId" | "stateCode" | "countyCode"
->;
 
 export class InvalidRegionError extends Data.TaggedError("InvalidRegionError")<{
   regionCode: string;
@@ -53,13 +50,6 @@ const parseRegion = Effect.fnUntraced(function* (regionCode: string) {
   };
 });
 
-const byKey = (key: SubscriptionKey) =>
-  and(
-    eq(subscriptions.channelId, key.channelId),
-    eq(subscriptions.stateCode, key.stateCode),
-    eq(subscriptions.countyCode, key.countyCode),
-  );
-
 export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
   channelId: string,
   regionCode: string,
@@ -70,10 +60,7 @@ export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
     return yield* new RegionNotAllowedError({ stateCode: region.stateCode });
   }
   const db = yield* Database;
-  const since = new Date(
-    (yield* Effect.clockWith((clock) => clock.currentTimeMillis)) -
-      BACKFILL_WINDOW_MS,
-  );
+  const since = new Date((yield* Clock.currentTimeMillis) - BACKFILL_WINDOW_MS);
 
   return yield* db.transaction((tx) =>
     Effect.gen(function* () {
@@ -116,51 +103,29 @@ export const subscribe = Effect.fn("Subscriptions.subscribe")(function* (
 
       // Suppress history only for locations newly covered by this subscription.
       // Existing active coverage must keep its pending alerts.
-      yield* tx
-        .insert(deliveries)
-        .select(
-          tx
-            .select({
-              alertId:
-                sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`.as(
-                  "alert_id",
-                ),
-              channelId: sql<string>`${channelId}::text`.as("channel_id"),
-              kind: sql<string>`'ebird'`.as("alert_kind"),
-              status: sql<"suppressed">`'suppressed'`.as("status"),
-            })
-            .from(observations)
-            .innerJoin(locations, eq(locations.id, observations.locId))
-            .leftJoin(filteredSpecies, filterMatchesObservation(channelId))
-            .where(
-              and(
-                eq(locations.stateCode, region.stateCode),
-                region.countyCode === "*"
-                  ? undefined
-                  : eq(locations.countyCode, region.countyCode),
-                gt(observations.createdAt, since),
-                isNull(filteredSpecies.channelId),
-                notExists(
-                  tx
-                    .select({ covered: sql`1` })
-                    .from(subscriptions)
-                    .where(
-                      and(
-                        eq(subscriptions.channelId, channelId),
-                        eq(subscriptions.active, true),
-                        eq(subscriptions.stateCode, locations.stateCode),
-                        ne(subscriptions.countyCode, region.countyCode),
-                        or(
-                          eq(subscriptions.countyCode, "*"),
-                          eq(subscriptions.countyCode, locations.countyCode),
-                        ),
-                      ),
-                    ),
+      yield* suppressObservationHistory(
+        tx,
+        and(
+          eq(locations.stateCode, region.stateCode),
+          region.countyCode === "*"
+            ? undefined
+            : eq(locations.countyCode, region.countyCode),
+          gt(observations.createdAt, since),
+          notExists(
+            tx
+              .select({ covered: sql`1` })
+              .from(subscriptions)
+              .where(
+                and(
+                  eq(subscriptions.channelId, channelId),
+                  subscriptionMatch,
+                  ne(subscriptions.countyCode, region.countyCode),
                 ),
               ),
-            ),
-        )
-        .onConflictDoNothing();
+          ),
+        ),
+        channelId,
+      );
       return true;
     }),
   );
@@ -177,7 +142,13 @@ export const unsubscribe = Effect.fn("Subscriptions.unsubscribe")(function* (
       yield* tx.execute(lockEBirdRegion(region.stateCode));
       const rows = yield* tx
         .delete(subscriptions)
-        .where(byKey({ channelId, ...region }))
+        .where(
+          and(
+            eq(subscriptions.channelId, channelId),
+            eq(subscriptions.stateCode, region.stateCode),
+            eq(subscriptions.countyCode, region.countyCode),
+          ),
+        )
         .returning({ channelId: subscriptions.channelId });
       return rows.length > 0;
     }),
@@ -194,12 +165,7 @@ export const activeSubscriptionRegionCodes = Effect.fn(
       stateCode: subscriptions.stateCode,
     })
     .from(subscriptions)
-    .where(
-      and(
-        eq(subscriptions.channelId, channelId),
-        eq(subscriptions.active, true),
-      ),
-    );
+    .where(activeChannelSubscriptions(channelId));
   return rows.map(({ countyCode, stateCode }) =>
     countyCode === "*" ? stateCode : countyCode,
   );
@@ -222,7 +188,7 @@ export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
     with statistics as (
       select count(*)::int as total
       from ${subscriptions}
-      where ${subscriptions.channelId} = ${channelId} and ${subscriptions.active}
+      where ${activeChannelSubscriptions(channelId)}
     ), page as (
       select total, least(${Math.max(requestedPage, 0)}::bigint, greatest((total - 1) / ${PAGE_SIZE}::int, 0))::int as page
       from statistics
@@ -232,7 +198,7 @@ export const subscriptionPage = Effect.fn("Subscriptions.page")(function* (
     left join lateral (
       select ${subscriptions.stateCode}, ${subscriptions.countyCode}
       from ${subscriptions}
-      where ${subscriptions.channelId} = ${channelId} and ${subscriptions.active}
+      where ${activeChannelSubscriptions(channelId)}
       order by ${subscriptions.stateCode}, ${subscriptions.countyCode}
       limit ${PAGE_SIZE} offset page.page * ${PAGE_SIZE}::bigint
     ) page_rows on true

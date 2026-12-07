@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
-import { inject } from "vitest";
+import { ConfigProvider } from "effect";
+import { Client, Pool } from "pg";
+import { beforeAll, beforeEach, expect, inject, vi } from "vitest";
 import {
   channelEBirdSubscriptions,
   deliveries,
@@ -31,26 +32,17 @@ async function ensureWorkerDatabase(
   dbName: string,
   template?: string,
 ) {
-  // Serialize CREATE DATABASE calls: concurrent clones of the same template
-  // fail in Postgres, and pg advisory locks are session-scoped, so lock and
-  // unlock must happen on one dedicated client.
-  const pool = new Pool({ connectionString: baseUri, max: 1 });
+  // Postgres rejects concurrent clones of the same template.
+  const client = new Client({ connectionString: baseUri });
+  await client.connect();
   try {
-    const client = await pool.connect();
-    try {
-      await client.query("SELECT pg_advisory_lock($1)", [ENSURE_DB_LOCK]);
-      try {
-        const source = template ? ` TEMPLATE "${template}"` : "";
-        await client.query(`CREATE DATABASE "${dbName}"${source}`);
-        await client.query(`ALTER DATABASE "${dbName}" SET timezone TO 'UTC'`);
-      } finally {
-        await client.query("SELECT pg_advisory_unlock($1)", [ENSURE_DB_LOCK]);
-      }
-    } finally {
-      client.release();
-    }
+    await client.query("SELECT pg_advisory_lock($1)", [ENSURE_DB_LOCK]);
+    const source = template ? ` TEMPLATE "${template}"` : "";
+    await client.query(`CREATE DATABASE "${dbName}"${source}`);
+    await client.query(`ALTER DATABASE "${dbName}" SET timezone TO 'UTC'`);
   } finally {
-    await pool.end();
+    // Closing the session releases its advisory lock, including on failure.
+    await client.end();
   }
 }
 
@@ -62,6 +54,79 @@ export async function createTestDb({ migrated = true } = {}) {
   const pool = new Pool({ connectionString: dbUri(baseUrl, dbName) });
   const db = drizzle({ client: pool });
   return { db, pool };
+}
+
+export function integrationDatabase() {
+  let database: Awaited<ReturnType<typeof createTestDb>>;
+  beforeAll(async () => {
+    database = await createTestDb();
+    return () => database.pool.end();
+  });
+  beforeEach(() => truncateAll(database.db));
+  return {
+    get db() {
+      return database.db;
+    },
+    get pool() {
+      return database.pool;
+    },
+  };
+}
+
+export function seedObservationSeries(
+  db: TestDb,
+  count: number,
+  fields: {
+    speciesCode: SQL;
+    subId: SQL;
+    locId: SQL;
+    createdAt?: SQL;
+    obsDt?: SQL;
+    confirmed?: boolean;
+    presenceNoted?: boolean;
+  },
+) {
+  return db.execute(sql`
+    INSERT INTO observations (
+      species_code, sub_id, location_id, common_name, scientific_name,
+      observation_date, created_at, how_many, observation_reviewed, observation_valid,
+      has_comments, presence_noted
+    )
+    SELECT ${fields.speciesCode}, ${fields.subId}, ${fields.locId},
+      'Vermilion Flycatcher', 'Pyrocephalus rubinus',
+      ${fields.obsDt ?? sql`CURRENT_TIMESTAMP`}, ${fields.createdAt ?? sql`CURRENT_TIMESTAMP`},
+      1, ${fields.confirmed ?? false}, ${fields.confirmed ?? false}, false, ${fields.presenceNoted ?? false}
+    FROM generate_series(1, ${count}::int) AS i
+  `);
+}
+
+export function testConfig(
+  pool: Pool,
+  overrides: Record<string, unknown> = {},
+) {
+  return ConfigProvider.layer(
+    ConfigProvider.fromUnknown({
+      DATABASE_URL: pool.options.connectionString,
+      ...overrides,
+    }),
+  );
+}
+
+export function waitForBlockedLock(
+  pool: Pool,
+  lock: "delivery write" | "region",
+) {
+  const condition =
+    lock === "delivery write"
+      ? "relation = 'deliveries'::regclass AND mode = 'RowExclusiveLock'"
+      : "locktype = 'advisory'";
+  return vi.waitFor(async () => {
+    const { rowCount } = await pool.query(`
+      SELECT 1 FROM pg_locks WHERE ${condition} AND NOT granted
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+    `);
+    expect(rowCount).toBe(1);
+  });
 }
 
 export async function truncateAll(db: TestDb) {

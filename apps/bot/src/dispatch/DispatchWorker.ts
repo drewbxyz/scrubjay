@@ -1,4 +1,5 @@
 import {
+  Array as Arr,
   Clock,
   Context,
   Effect,
@@ -11,8 +12,8 @@ import {
   Semaphore,
 } from "effect";
 import { HealthState } from "../health/HealthState.ts";
-import { withJobTelemetry } from "../JobTelemetry.ts";
-import { alertOutcomes, queueDepth } from "./AlertMetrics.js";
+import { withJobTelemetry } from "../Telemetry.ts";
+import { alertsWithStatus, queueDepth } from "./AlertMetrics.js";
 import {
   AlertQueue,
   type AlertRef,
@@ -21,17 +22,18 @@ import {
   type PendingAlertRow,
 } from "./AlertQueue.js";
 import { AlertSender } from "./AlertSender.js";
-import { classifySendError } from "./DiscordSendError.js";
-import { type DispatchPlan, planEBirdAlerts } from "./EBirdAlertFormatter.js";
+import { permanentSendErrorCode, UNKNOWN_CHANNEL } from "./DiscordSendError.js";
+import {
+  buildEBirdAlertEmbed,
+  groupEBirdAlerts,
+} from "./EBirdAlertFormatter.js";
 
 const SEND_CONCURRENCY = 4;
 const RETRY_DELAY_MS = 60_000;
 
-const sentAlerts = Metric.withAttributes(alertOutcomes, { status: "sent" });
-const failedAlerts = Metric.withAttributes(alertOutcomes, { status: "failed" });
-const transientAlerts = Metric.withAttributes(alertOutcomes, {
-  status: "transient",
-});
+const sentAlerts = alertsWithStatus("sent");
+const failedAlerts = alertsWithStatus("failed");
+const transientAlerts = alertsWithStatus("transient");
 type RetryWindow = { retryAt: number; expiresAt: number };
 
 const expiresAt = (alert: PendingAlertRow) =>
@@ -43,14 +45,14 @@ const alertKey = (alert: PendingAlertRow) =>
 interface RecordSent
   extends Request.Request<
     void,
-    Effect.Error<ReturnType<typeof AlertQueue.Service.record>>
+    Effect.Error<ReturnType<AlertQueue["Service"]["record"]>>
   > {
   readonly alerts: readonly AlertRef[];
 }
 const RecordSent = Request.of<RecordSent>();
 
 const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
-  queue: typeof AlertQueue.Service,
+  queue: AlertQueue["Service"],
   sender: typeof AlertSender.Service,
   pending: PendingAlertRow[],
   retryTimes: Map<string, RetryWindow>,
@@ -74,103 +76,86 @@ const dispatchPage = Effect.fn("DispatchWorker.page")(function* (
       for (const entry of entries) entry.completeUnsafe(result);
     }),
   );
-  const plansByChannel = new Map<string, DispatchPlan<PendingAlertRow>[]>();
-  for (const plan of planEBirdAlerts(pending)) {
-    const plans = plansByChannel.get(plan.channelId);
-    if (plans) {
-      plans.push(plan);
-    } else {
-      plansByChannel.set(plan.channelId, [plan]);
-    }
-  }
-
+  const groupsByChannel = Map.groupBy(
+    groupEBirdAlerts(pending),
+    ([first]) => first.channelId,
+  );
   yield* Effect.forEach(
-    plansByChannel,
-    ([channelId, plans]) =>
+    groupsByChannel,
+    ([channelId, groups]) =>
       Effect.forEach(
-        plans,
-        (planned) =>
-          Effect.gen(function* () {
-            if (goneChannels.has(channelId)) return;
-            const attempt = yield* sendSlots.withPermit(
-              Effect.gen(function* () {
-                const now = yield* Clock.currentTimeMillis;
-                const active = planned.alerts.filter(
-                  (alert) =>
-                    expiresAt(alert) > now &&
-                    (retryTimes.get(alertKey(alert))?.retryAt ?? 0) <= now,
-                );
-                const plan =
-                  active.length === planned.alerts.length
-                    ? planned
-                    : planEBirdAlerts(active)[0];
-                if (!plan) return;
-
-                return {
-                  plan,
-                  sent: yield* Effect.result(
-                    sender.send(channelId, plan.message),
-                  ),
-                };
-              }),
-            );
-            if (!attempt) return;
-            const { plan, sent } = attempt;
-            const retry = Effect.gen(function* () {
-              const failedAt = yield* Clock.currentTimeMillis;
-              for (const alert of plan.alerts) {
-                retryTimes.set(alertKey(alert), {
-                  expiresAt: expiresAt(alert),
-                  retryAt: failedAt + RETRY_DELAY_MS,
-                });
-              }
-            });
-
-            yield* Effect.gen(function* () {
-              if (sent._tag === "Success") {
-                yield* Effect.request(
-                  RecordSent({ alerts: plan.alerts }),
-                  sentLedger,
-                );
-                yield* Metric.update(sentAlerts, plan.alerts.length);
-                return;
-              }
-
-              const failure = classifySendError(sent.failure);
-              if (failure.kind === "transient") {
-                yield* retry;
-                yield* Metric.update(transientAlerts, plan.alerts.length);
-                yield* Effect.logWarning(
-                  `Send failed for channel ${channelId}; alerts stay pending`,
-                  sent.failure,
-                );
-                return;
-              }
-
-              const detail = `discord:${failure.code}`;
-              if (failure.channelGone) {
-                goneChannels.add(channelId);
-                yield* queue.recordChannelGone(channelId, plan.alerts, detail);
-              } else {
-                yield* queue.record(plan.alerts, "failed", detail);
-              }
-              yield* Metric.update(failedAlerts, plan.alerts.length);
-              yield* Effect.logWarning(
-                `Send permanently failed for channel ${channelId} (discord:${failure.code})`,
+        groups,
+        Effect.fnUntraced(function* (group) {
+          if (goneChannels.has(channelId)) return;
+          const attempt = yield* sendSlots.withPermit(
+            Effect.gen(function* () {
+              const now = yield* Clock.currentTimeMillis;
+              const alerts = group.filter(
+                (alert) =>
+                  expiresAt(alert) > now &&
+                  (retryTimes.get(alertKey(alert))?.retryAt ?? 0) <= now,
               );
-            }).pipe(
-              Effect.catch((error) => {
-                return retry.pipe(
-                  Effect.andThen(
-                    Effect.logError(
-                      `Could not persist delivery outcome for channel ${channelId}`,
-                      error,
-                    ),
-                  ),
+              if (!Arr.isArrayNonEmpty(alerts)) return;
+              const message = { embeds: [buildEBirdAlertEmbed(alerts)] };
+              const sent = yield* Effect.result(
+                sender.send(channelId, message),
+              );
+              return { alerts, sent };
+            }),
+          );
+          if (!attempt) return;
+          const { alerts, sent } = attempt;
+          const retry = Effect.gen(function* () {
+            const failedAt = yield* Clock.currentTimeMillis;
+            for (const alert of alerts) {
+              retryTimes.set(alertKey(alert), {
+                expiresAt: expiresAt(alert),
+                retryAt: failedAt + RETRY_DELAY_MS,
+              });
+            }
+          });
+
+          yield* Effect.gen(function* () {
+            if (sent._tag === "Success") {
+              yield* Effect.request(RecordSent({ alerts }), sentLedger);
+              yield* Metric.update(sentAlerts, alerts.length);
+              return;
+            }
+
+            const code = permanentSendErrorCode(sent.failure);
+            if (code === undefined) {
+              yield* retry;
+              yield* Metric.update(transientAlerts, alerts.length);
+              yield* Effect.logWarning(
+                `Send failed for channel ${channelId}; alerts stay pending`,
+                sent.failure,
+              );
+              return;
+            }
+
+            const detail = `discord:${code}`;
+            if (code === UNKNOWN_CHANNEL) {
+              goneChannels.add(channelId);
+              yield* queue.recordChannelGone(channelId, alerts, detail);
+            } else {
+              yield* queue.record(alerts, "failed", detail);
+            }
+            yield* Metric.update(failedAlerts, alerts.length);
+            yield* Effect.logWarning(
+              `Send permanently failed for channel ${channelId} (discord:${code})`,
+            );
+          }).pipe(
+            Effect.catch(
+              Effect.fnUntraced(function* (error) {
+                yield* retry;
+                yield* Effect.logError(
+                  `Could not persist delivery outcome for channel ${channelId}`,
+                  error,
                 );
               }),
-            );
-          }),
+            ),
+          );
+        }),
         { discard: true },
       ),
     // Keep send slots available while another group of channels commits.

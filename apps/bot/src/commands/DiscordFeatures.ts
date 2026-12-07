@@ -10,16 +10,12 @@ const thresholdConfig = Config.schema(
   "FILTER_REACTION_THRESHOLD",
 ).pipe(Config.withDefault(3));
 
-const safely =
-  (message: string) =>
-  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.logError(message, cause),
-      ),
-    );
+const safely = (message: string) =>
+  Effect.catchCause((cause) =>
+    Cause.hasInterruptsOnly(cause)
+      ? Effect.interrupt
+      : Effect.logError(message, cause),
+  );
 
 export const DiscordFeaturesLive = Layer.effectDiscard(
   Effect.gen(function* () {

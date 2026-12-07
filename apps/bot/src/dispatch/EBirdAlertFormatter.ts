@@ -1,4 +1,5 @@
 import type { Discord } from "dfx";
+import { Array as Arr } from "effect";
 
 import type { PendingEBirdAlert } from "./AlertQueue.js";
 
@@ -19,81 +20,49 @@ const reportTime = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
-type AlertGroup<Alert = PendingEBirdAlert> = [Alert, ...Alert[]];
-
-export type DispatchPlan<Alert = PendingEBirdAlert> = {
-  alerts: AlertGroup<Alert>;
-  channelId: string;
-  message: Discord.MessageCreateRequest;
-};
-
-/**
- * Build one Discord embed per channel, species, and location group.
- */
-export function planEBirdAlerts<Alert extends PendingEBirdAlert>(
+export function groupEBirdAlerts<Alert extends PendingEBirdAlert>(
   pending: readonly Alert[],
-): DispatchPlan<Alert>[] {
-  const groups = new Map<string, AlertGroup<Alert>>();
-  for (const alert of pending) {
-    const key = `${alert.channelId}:${alert.speciesCode}:${alert.locId}`;
-    const group = groups.get(key);
-    if (group) {
-      group.push(alert);
-    } else {
-      groups.set(key, [alert]);
-    }
-  }
-
-  return Array.from(groups.values(), (alerts) => ({
-    alerts,
-    channelId: alerts[0].channelId,
-    message: { embeds: [buildEBirdAlertEmbed(alerts)] },
-  }));
-}
-
-function aggregateStats(alerts: AlertGroup) {
-  return alerts.reduce(
-    (acc, alert) => {
-      acc.totalReports += 1;
-      acc.totalPhotos += alert.photoCount;
-      acc.totalVideos += alert.videoCount;
-      acc.totalAudio += alert.audioCount;
-      acc.latestReport =
-        alert.obsDt > acc.latestReport ? alert.obsDt : acc.latestReport;
-      return acc;
-    },
-    {
-      latestReport: alerts[0].obsDt,
-      totalAudio: 0,
-      totalPhotos: 0,
-      totalReports: 0,
-      totalVideos: 0,
-    },
+) {
+  return Object.values(
+    Arr.groupBy(
+      pending,
+      (alert) => `${alert.channelId}:${alert.speciesCode}:${alert.locId}`,
+    ),
   );
 }
 
-function buildEBirdAlertEmbed(alerts: AlertGroup): Discord.RichEmbed {
-  const stats = aggregateStats(alerts);
-  const confirmed = alerts[0].recentlyConfirmed;
+export function buildEBirdAlertEmbed(
+  alerts: Arr.NonEmptyArray<PendingEBirdAlert>,
+): Discord.RichEmbed {
+  const [first] = alerts;
+  let latestReport = first.obsDt;
+  let photos = 0;
+  let audio = 0;
+  let videos = 0;
+  for (const alert of alerts) {
+    if (alert.obsDt > latestReport) latestReport = alert.obsDt;
+    photos += alert.photoCount;
+    audio += alert.audioCount;
+    videos += alert.videoCount;
+  }
+  const confirmed = first.recentlyConfirmed;
 
   const locationText = `Reported at ${
-    alerts[0].isPrivate
+    first.isPrivate
       ? "a private location"
-      : `[${alerts[0].locationName}](https://ebird.org/hotspot/${alerts[0].locId})`
+      : `[${first.locationName}](https://ebird.org/hotspot/${first.locId})`
   }`;
 
-  let reportText = `👥 ${stats.totalReports} new report(s); ${
+  let reportText = `👥 ${alerts.length} new report(s); ${
     confirmed
       ? "confirmed at location in the last week"
       : "unconfirmed at location in the last week"
   }`;
 
   const mediaTexts: string[] = [];
-  if (stats.totalPhotos > 0)
-    mediaTexts.push(`📷 ${stats.totalPhotos} photo(s)`);
-  if (stats.totalAudio > 0) mediaTexts.push(`🔊 ${stats.totalAudio} audio`);
-  if (stats.totalVideos > 0)
-    mediaTexts.push(`🎥 ${stats.totalVideos} video(s)`);
+  if (photos > 0) mediaTexts.push(`📷 ${photos} photo(s)`);
+  if (audio > 0) mediaTexts.push(`🔊 ${audio} audio`);
+  if (videos > 0) mediaTexts.push(`🎥 ${videos} video(s)`);
 
   if (mediaTexts.length > 0) {
     reportText += `\n${mediaTexts.join(" • ")}`;
@@ -101,10 +70,10 @@ function buildEBirdAlertEmbed(alerts: AlertGroup): Discord.RichEmbed {
 
   return {
     color: confirmed ? 0x2ecc71 : 0xf1c40f,
-    description: `${locationText}\nLatest report: ${reportTime.format(stats.latestReport)}`,
+    description: `${locationText}\nLatest report: ${reportTime.format(latestReport)}`,
     fields: [{ name: "Details", value: reportText }],
-    footer: { text: `${TAXON_FOOTER_PREFIX}${alerts[0].speciesCode}` },
-    title: `${alerts[0].comName} - ${alerts[0].county}`,
-    url: `https://ebird.org/checklist/${alerts[0].subId}`,
+    footer: { text: `${TAXON_FOOTER_PREFIX}${first.speciesCode}` },
+    title: `${first.comName} - ${first.county}`,
+    url: `https://ebird.org/checklist/${first.subId}`,
   };
 }

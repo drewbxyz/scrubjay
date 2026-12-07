@@ -1,9 +1,13 @@
-import { and, desc, eq, gt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt } from "drizzle-orm";
 import { Clock, Effect } from "effect";
+import {
+  activeChannelSubscriptions,
+  subscriptionMatch,
+  suppressObservationHistory,
+} from "../db/AlertMatch.js";
 import { Database } from "../db/Database.js";
 import { lockActiveEBirdChannelRegions } from "../db/EBirdRegionLock.js";
 import {
-  deliveries,
   filteredSpecies,
   locations,
   observations,
@@ -33,12 +37,7 @@ export const isChannelFilterable = Effect.fn("Filters.isChannelFilterable")(
     const rows = yield* db
       .select({ channelId: subscriptions.channelId })
       .from(subscriptions)
-      .where(
-        and(
-          eq(subscriptions.channelId, channelId),
-          eq(subscriptions.active, true),
-        ),
-      )
+      .where(activeChannelSubscriptions(channelId))
       .limit(1);
     return rows.length > 0;
   },
@@ -90,17 +89,6 @@ export const channelFilters = Effect.fn("Filters.list")(function* (
     );
 });
 
-const inSubscribedRegions = (channelId: string) =>
-  and(
-    eq(subscriptions.channelId, channelId),
-    eq(subscriptions.active, true),
-    eq(subscriptions.stateCode, locations.stateCode),
-    or(
-      eq(subscriptions.countyCode, "*"),
-      eq(subscriptions.countyCode, locations.countyCode),
-    ),
-  );
-
 export const removeChannelFilter = Effect.fn("Filters.remove")(function* (
   channelId: string,
   filter: Filter,
@@ -124,32 +112,16 @@ export const removeChannelFilter = Effect.fn("Filters.remove")(function* (
       if (!removed) return false;
 
       // Removing a filter resumes the feed without replaying matching observations.
-      yield* tx
-        .insert(deliveries)
-        .select(
-          tx
-            .selectDistinct({
-              alertId:
-                sql<string>`${observations.speciesCode} || ':' || ${observations.subId}`.as(
-                  "alert_id",
-                ),
-              channelId: sql<string>`${channelId}::text`.as("channel_id"),
-              kind: sql<string>`'ebird'`.as("alert_kind"),
-              status: sql<"suppressed">`'suppressed'`.as("status"),
-            })
-            .from(observations)
-            .innerJoin(locations, eq(locations.id, observations.locId))
-            .innerJoin(subscriptions, inSubscribedRegions(channelId))
-            .where(
-              and(
-                gt(observations.createdAt, since),
-                removed.speciesCode === null
-                  ? eq(observations.comName, removed.commonName)
-                  : eq(observations.speciesCode, removed.speciesCode),
-              ),
-            ),
-        )
-        .onConflictDoNothing();
+      yield* suppressObservationHistory(
+        tx,
+        and(
+          eq(subscriptions.channelId, channelId),
+          gt(observations.createdAt, since),
+          removed.speciesCode === null
+            ? eq(observations.comName, removed.commonName)
+            : eq(observations.speciesCode, removed.speciesCode),
+        ),
+      );
       return true;
     }),
   );
@@ -168,7 +140,10 @@ export const recentChannelSpecies = Effect.fn("Filters.recentSpecies")(
       })
       .from(observations)
       .innerJoin(locations, eq(locations.id, observations.locId))
-      .innerJoin(subscriptions, inSubscribedRegions(channelId))
+      .innerJoin(
+        subscriptions,
+        and(eq(subscriptions.channelId, channelId), subscriptionMatch),
+      )
       .where(gt(observations.createdAt, since))
       .orderBy(observations.speciesCode, desc(observations.obsDt));
   },

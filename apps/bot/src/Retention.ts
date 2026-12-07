@@ -1,12 +1,11 @@
 import { type SQL, sql } from "drizzle-orm";
-import { Clock, Context, Effect, Layer } from "effect";
+import { Clock, Context, Duration, Effect, Layer } from "effect";
 import { Database } from "./db/Database.ts";
 
 const BATCH_SIZE = 10_000;
-const DAY_MS = 24 * 60 * 60 * 1000;
-// Leave room for both the seven-day eBird lookback and confirmation window.
-const OBSERVATION_RETENTION_DAYS = 14;
-const DELIVERY_RETENTION_DAYS = 30;
+// Keep observations beyond both the seven-day lookback and confirmation window.
+const observationRetention = Duration.toMillis(Duration.days(14));
+const deliveryRetention = Duration.toMillis(Duration.days(30));
 
 const make = Effect.gen(function* () {
   const db = yield* Database;
@@ -24,15 +23,15 @@ const make = Effect.gen(function* () {
   return Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const observationCutoff = new Date(
-      now - OBSERVATION_RETENTION_DAYS * DAY_MS,
-    );
-    const deliveryCutoff = new Date(now - DELIVERY_RETENTION_DAYS * DAY_MS);
+      now - observationRetention,
+    ).toISOString();
+    const deliveryCutoff = new Date(now - deliveryRetention).toISOString();
 
     const observations = yield* batchedDelete(sql`
       DELETE FROM observations
       WHERE (species_code, sub_id) IN (
         SELECT species_code, sub_id FROM observations
-        WHERE created_at < ${observationCutoff.toISOString()}::timestamp
+        WHERE created_at < ${observationCutoff}::timestamp
         LIMIT ${BATCH_SIZE}
       )
     `);
@@ -40,7 +39,7 @@ const make = Effect.gen(function* () {
       DELETE FROM deliveries
       WHERE id IN (
         SELECT id FROM deliveries
-        WHERE sent_at IS NULL OR sent_at < ${deliveryCutoff.toISOString()}::timestamp
+        WHERE sent_at IS NULL OR sent_at < ${deliveryCutoff}::timestamp
         LIMIT ${BATCH_SIZE}
       )
     `);
@@ -67,5 +66,4 @@ export class Retention extends Context.Service<
   Retention,
   Effect.Success<typeof make>
 >()("Retention") {}
-
 export const RetentionLive = Layer.effect(Retention, make);

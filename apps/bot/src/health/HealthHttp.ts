@@ -2,10 +2,9 @@ import { Effect, Layer } from "effect";
 import { HttpMiddleware, HttpRouter, HttpServerResponse } from "effect/http";
 import { HealthCheck } from "./HealthCheck.ts";
 
-const routes = HttpRouter.use((router) =>
-  Effect.gen(function* () {
-    const { check } = yield* HealthCheck;
-    yield* router.add(
+export const healthRoute = HttpRouter.use((router) =>
+  HealthCheck.use(({ check }) =>
+    router.add(
       "GET",
       "/health",
       check.pipe(
@@ -13,11 +12,11 @@ const routes = HttpRouter.use((router) =>
           HttpServerResponse.json(body, { status }),
         ),
       ),
-    );
-  }),
+    ),
+  ),
 );
 
-export const HealthHttpLive = HttpRouter.serve(routes, {
+export const HealthHttpLive = HttpRouter.serve(healthRoute, {
   routerConfig: {
     caseSensitive: false,
     ignoreDuplicateSlashes: false,

@@ -9,10 +9,12 @@
   },
   "exports": {
     ".": "./dist/Observation.js",
-    "./EBirdClient": "./dist/EBirdClient.js"
+    "./EBirdClient": "./dist/EBirdClient.js",
+    "./us-regions.json": "./us-regions.json"
   },
   "files": [
-    "dist"
+    "dist",
+    "us-regions.json"
   ],
   "name": "@scrubjay/ebird",
   "private": true,

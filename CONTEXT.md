@@ -6,6 +6,8 @@ wake dispatch through an in-process queue. PostgreSQL owns delivery state.
 
 ## Code ownership
 
+Follow the [Effect Discord bot](https://github.com/Effect-TS/discord-bot/tree/main/packages/discord-bot/src) as the architectural reference. Model domain capabilities such as `AlertQueue` as Effect services. Their live layers acquire infrastructure dependencies, and callers request the domain service. Pure transformations can stay ordinary functions.
+
 - `packages/discord` owns the Discord REST API and gateway connections.
 - `packages/ebird` owns eBird wire schemas and the HTTP client.
 - `apps/bot` owns what to do with malformed eBird rows in [Ingest.ts](apps/bot/src/ingest/Ingest.ts) and how alerts appear in Discord in [EBirdAlertFormatter.ts](apps/bot/src/dispatch/EBirdAlertFormatter.ts).

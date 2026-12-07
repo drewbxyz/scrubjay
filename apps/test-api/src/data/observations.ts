@@ -1,10 +1,13 @@
 import type { EBirdObservation } from "@scrubjay/ebird";
-import { regions } from "./regions.ts";
+import catalog from "@scrubjay/ebird/us-regions.json" with { type: "json" };
 import { species } from "./species.ts";
 
 export type ObservationPayload = typeof EBirdObservation.Encoded;
 
-const california = regions["US-CA"];
+const california = catalog.states.find(({ code }) => code === "US-CA");
+if (!california)
+  throw new Error("Missing California in the eBird region catalog");
+const { code: stateCode, name: stateName } = california;
 const locations = {
   goldenGate: {
     lat: 37.7694,
@@ -12,7 +15,7 @@ const locations = {
     locationPrivate: false,
     locId: "L1234567",
     locName: "Golden Gate Park",
-    subnational2Code: california.counties["San Francisco"],
+    subnational2Code: "US-CA-075",
     subnational2Name: "San Francisco",
   },
   montereyBay: {
@@ -21,7 +24,7 @@ const locations = {
     locationPrivate: false,
     locId: "L5678901",
     locName: "Monterey Bay",
-    subnational2Code: california.counties.Monterey,
+    subnational2Code: "US-CA-053",
     subnational2Name: "Monterey",
   },
   privateLocation: {
@@ -30,15 +33,15 @@ const locations = {
     locationPrivate: true,
     locId: "L7654321",
     locName: "San Francisco yard",
-    subnational2Code: california.counties["San Francisco"],
+    subnational2Code: "US-CA-075",
     subnational2Name: "San Francisco",
   },
 };
 
 export const observationRegions = new Set([
   "US",
-  california.code,
-  ...Object.values(california.counties),
+  stateCode,
+  ...Object.keys(california.counties),
   ...Object.values(locations).map(({ locId }) => locId),
 ]);
 
@@ -47,7 +50,7 @@ const hourMs = 60 * 60 * 1000;
 const dateFormat = new Intl.DateTimeFormat("sv-SE", {
   dateStyle: "short",
   timeStyle: "short",
-  timeZone: california.timezone,
+  timeZone: "America/Los_Angeles",
 });
 
 function checklist(
@@ -77,8 +80,8 @@ function checklist(
       presenceNoted: fields.howMany === undefined,
       speciesCode,
       subId: `S${id}`,
-      subnational1Code: california.code,
-      subnational1Name: california.name,
+      subnational1Code: stateCode,
+      subnational1Name: stateName,
       ...fields,
     };
     return { observedAt, payload };
