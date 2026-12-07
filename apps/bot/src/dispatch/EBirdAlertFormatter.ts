@@ -47,11 +47,22 @@ export function buildEBirdAlertEmbed(
   }
   const confirmed = first.recentlyConfirmed;
 
-  const locationText = `Reported at ${
+  let locationText = `Reported at ${
     first.isPrivate
       ? "a private location"
       : `[${first.locationName}](https://ebird.org/hotspot/${first.locId})`
   }`;
+
+  if (
+    !first.isPrivate &&
+    Math.abs(first.lat) <= 90 &&
+    Math.abs(first.lng) <= 180
+  ) {
+    const directions = new URL("https://www.google.com/maps/dir/");
+    directions.searchParams.set("api", "1");
+    directions.searchParams.set("destination", `${first.lat},${first.lng}`);
+    locationText += ` · [Get directions](${directions})`;
+  }
 
   let reportText = `👥 ${alerts.length} new report(s); ${
     confirmed

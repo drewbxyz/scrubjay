@@ -53,6 +53,8 @@ const pendingAlertFields = {
   createdAtCursor: sql<string>`${observations.createdAt}::text`,
   howMany: observations.howMany,
   isPrivate: locations.isPrivate,
+  lat: locations.lat,
+  lng: locations.lng,
   locationName: locations.name,
   locId: observations.locId,
   obsDt: observations.obsDt,

@@ -14,6 +14,8 @@ it("groups alerts by channel, species, and location while keeping private locati
     createdAt: new Date("2026-07-07T12:01:00Z"),
     howMany: 1,
     isPrivate: false,
+    lat: 37.3,
+    lng: -122,
     locationName: "Test Hotspot",
     locId: "L001",
     obsDt: new Date("2026-07-07T12:00:00Z"),
@@ -31,6 +33,8 @@ it("groups alerts by channel, species, and location while keeping private locati
     ...alert,
     audioCount: 0,
     isPrivate: true,
+    lat: 38.2,
+    lng: -121.9,
     locId: "L002",
     photoCount: 0,
     recentlyConfirmed: false,
@@ -56,6 +60,7 @@ it("groups alerts by channel, species, and location while keeping private locati
     title: "Vermilion Flycatcher - Santa Clara",
     url: "https://ebird.org/checklist/S001",
   });
+  expect(privateLocation?.description).not.toContain("Get directions");
   expect(privateLocation).toMatchObject({
     color: 0xf1c40f,
     description: expect.stringMatching(/^Reported at a private location\n/),

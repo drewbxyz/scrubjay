@@ -267,6 +267,18 @@ describe("Effect worker startup", () => {
             ]),
           );
           expect(send).toHaveBeenCalledTimes(1);
+          const description = send.mock.calls[0]?.[1].embeds?.[0]?.description;
+          const link = description?.match(/\[Get directions\]\(([^)]+)\)/)?.[1];
+          expect(link).toBeDefined();
+          const directions = new URL(link ?? "");
+          expect(directions.origin + directions.pathname).toBe(
+            "https://www.google.com/maps/dir/",
+          );
+          expect(directions.searchParams.get("api")).toBe("1");
+          const [lat, lng] =
+            directions.searchParams.get("destination")?.split(",") ?? [];
+          expect(Number(lat)).toBeCloseTo(37.3, 5);
+          expect(Number(lng)).toBe(-122);
           expect(requests).toHaveLength(4);
         });
       }),
