@@ -45,7 +45,7 @@ If your test API is already running elsewhere, set `EBIRD_BASE_URL` and `EBIRD_T
 
 `pnpm start` runs the bot on its own with your configured eBird endpoint. Turbo builds the bot and its dependencies first. The bot and migration command both read `apps/bot/.env`. Exported settings override the file. The health endpoint is `GET /health` on port 3000 by default.
 
-The bot ingests and suppresses historical alerts before starting dispatch. To use live eBird data, remove `EBIRD_BASE_URL` and set `EBIRD_TOKEN` to your eBird token.
+At startup, the bot can recover pending alerts for regions last polled successfully within 30 minutes. Only alerts still within the 15-minute dispatch window are eligible. If a channel has more than five eligible alerts across its subscriptions, the bot suppresses that channel's entire startup batch. New regions and regions with stale or unknown poll times establish a quiet baseline before live delivery resumes. To use live eBird data, remove `EBIRD_BASE_URL` and set `EBIRD_TOKEN` to your eBird token.
 
 ### Effect bot migrations
 

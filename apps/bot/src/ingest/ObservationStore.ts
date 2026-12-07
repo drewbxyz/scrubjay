@@ -55,7 +55,7 @@ const make = Effect.gen(function* () {
   const save = Effect.fnUntraced(function* (
     region: string,
     batch: Observation[],
-    recovering = false,
+    mode: "bootstrap" | "poll" | "recovery" = "poll",
   ) {
     const { locationRows, observationRows } = yield* Effect.sync(() => {
       const locationRows = [
@@ -84,6 +84,13 @@ const make = Effect.gen(function* () {
           .onConflictDoNothing()
           .returning({ stateCode: initializedEBirdRegions.stateCode });
 
+        if (mode !== "bootstrap") {
+          yield* tx
+            .update(initializedEBirdRegions)
+            .set({ lastSuccessfulPollAt: lastUpdated })
+            .where(eq(initializedEBirdRegions.stateCode, region));
+        }
+
         for (const rows of Arr.chunksOf(locationRows, CHUNK_SIZE)) {
           yield* tx
             .insert(locations)
@@ -108,7 +115,7 @@ const make = Effect.gen(function* () {
         }
 
         const initial = initialized.length > 0;
-        if (!initial && !recovering) return 0;
+        if (!initial && mode !== "recovery") return 0;
 
         // Publish the initial observations and their suppression together.
         // This also covers observations already stored before a failed bootstrap.

@@ -74,6 +74,7 @@ export const observations = pgTable(
 );
 
 export const initializedEBirdRegions = pgTable("initialized_ebird_regions", {
+  lastSuccessfulPollAt: timestamp("last_successful_poll_at"),
   stateCode: text("state_code").primaryKey(),
 });
 

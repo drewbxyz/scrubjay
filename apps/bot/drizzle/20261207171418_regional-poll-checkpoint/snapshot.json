@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "2e63db02-0b1c-4469-ba80-86e3e8826528",
+  "prevIds": [
+    "bcad6ad3-682f-439a-b07f-4498adb6af4e"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "initialized_ebird_regions",
+        "last_successful_poll_at"
+      ],
+      "writes": [
+        "s|col|public.initialized_ebird_regions.last_successful_poll_at",
+        "n|col|public.initialized_ebird_regions.last_successful_poll_at",
+        "e|col|public.initialized_ebird_regions.last_successful_poll_at"
+      ],
+      "reads": [
+        "n|tbl|public.initialized_ebird_regions",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "initialized_ebird_regions",
+        "name": "last_successful_poll_at",
+        "type": "timestamp",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

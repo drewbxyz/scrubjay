@@ -19,26 +19,18 @@ import { Ingest, IngestLive } from "./ingest/Ingest.ts";
 import { Retention, RetentionLive } from "./Retention.ts";
 import { withJobTelemetry } from "./Telemetry.ts";
 
-const BootstrapLive = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const ingest = yield* Ingest;
-    const queue = yield* AlertQueue;
-    yield* ingest.bootstrap;
-
-    let sweepSuppressed = 0;
-    for (;;) {
-      const pending = yield* queue.pendingEBirdAlerts();
-      if (pending.length === 0) break;
-
-      yield* queue.record(pending, "suppressed");
-      yield* Metric.update(suppressedAlerts, pending.length);
-      sweepSuppressed += pending.length;
-    }
-    yield* Effect.logInfo("eBird startup population complete", {
-      sweepSuppressed,
-    });
-  }).pipe(Effect.withSpan("Workers.bootstrap")),
-);
+const bootstrap = Effect.gen(function* () {
+  const ingest = yield* Ingest;
+  const queue = yield* AlertQueue;
+  const regions = yield* ingest.bootstrap;
+  const { recovering, suppressed } = yield* queue.finishBootstrap(regions);
+  yield* Metric.update(suppressedAlerts, suppressed);
+  yield* Effect.logInfo("eBird startup population complete", {
+    recovering,
+    sweepSuppressed: suppressed,
+  });
+  return recovering;
+}).pipe(Effect.withSpan("Workers.bootstrap"));
 
 const make = Effect.gen(function* () {
   const expression = yield* Config.String("EBIRD_POLL_CRON").pipe(
@@ -51,6 +43,8 @@ const make = Effect.gen(function* () {
   const ingest = ingestLock.withPermit(
     ingestRegions.poll(dispatch.wake).pipe(withJobTelemetry("ingest")),
   );
+
+  if (yield* bootstrap) yield* dispatch.wake;
 
   const prune = yield* Retention;
   const schedule = <E>(
@@ -82,9 +76,6 @@ export class Workers extends Context.Service<
 >()("Workers") {}
 
 export const WorkersLive = Layer.effect(Workers, make).pipe(
-  // A suppression failure aborts acquisition before dispatch is forked.
-  Layer.provide(
-    DispatchWorkerLive.pipe(Layer.provide([BootstrapLive, DispatchPassLive])),
-  ),
+  Layer.provide(DispatchWorkerLive.pipe(Layer.provide(DispatchPassLive))),
   Layer.provide([IngestLive, RetentionLive]),
 );

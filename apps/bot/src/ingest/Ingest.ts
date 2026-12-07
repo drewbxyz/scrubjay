@@ -40,7 +40,11 @@ const make = Effect.gen(function* () {
       return observations;
     });
 
-  const ingestRegion = (region: string, observations: EBirdObservation[]) =>
+  const ingestRegion = (
+    region: string,
+    observations: EBirdObservation[],
+    mode: "bootstrap" | "poll" | "recovery",
+  ) =>
     Effect.gen(function* () {
       const batch = yield* Effect.sync(() =>
         transformObservations(observations),
@@ -52,11 +56,7 @@ const make = Effect.gen(function* () {
           },
         }),
       );
-      const suppressed = yield* store.save(
-        region,
-        batch,
-        recovering.has(region),
-      );
+      const suppressed = yield* store.save(region, batch, mode);
       recovering.delete(region);
       if (suppressed > 0) {
         yield* Metric.update(suppressedAlerts, suppressed);
@@ -73,8 +73,8 @@ const make = Effect.gen(function* () {
       });
     });
 
-  const forRegions = <E>(
-    run: (region: string) => Effect.Effect<void, E>,
+  const forRegions = <A, E>(
+    run: (region: string) => Effect.Effect<A, E>,
     concurrency = 1,
   ) =>
     Effect.gen(function* () {
@@ -88,7 +88,7 @@ const make = Effect.gen(function* () {
         yield* Effect.logWarning("No eBird sources configured");
       }
 
-      yield* Effect.forEach(
+      return yield* Effect.forEach(
         sources,
         ({ region }) =>
           run(region).pipe(
@@ -96,7 +96,6 @@ const make = Effect.gen(function* () {
           ),
         {
           concurrency,
-          discard: true,
         },
       );
     });
@@ -112,18 +111,25 @@ const make = Effect.gen(function* () {
             error: fetched.failure,
             region,
           });
-          return;
+          return null;
         }
 
-        yield* ingestRegion(region, fetched.success);
+        yield* ingestRegion(region, fetched.success, "bootstrap");
+        return region;
       }),
+    ).pipe(
+      Effect.map((regions) => regions.filter((region) => region !== null)),
     ),
     poll: (onRegionSuccess: Effect.Effect<void>) =>
       forRegions(
         (region) =>
           fetchRegion(region).pipe(
             Effect.flatMap((observations) =>
-              ingestRegion(region, observations),
+              ingestRegion(
+                region,
+                observations,
+                recovering.has(region) ? "recovery" : "poll",
+              ),
             ),
             Effect.andThen(onRegionSuccess),
             Effect.catch((error) => {
@@ -137,7 +143,7 @@ const make = Effect.gen(function* () {
             }),
           ),
         2,
-      ),
+      ).pipe(Effect.asVoid),
   };
 });
 

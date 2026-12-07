@@ -54,7 +54,7 @@ The pipeline that pulls eBird data into Postgres on a schedule. Never talks to D
 The pipeline that turns pending alerts into Discord embeds and records deliveries. Never talks to eBird.
 
 **Bootstrap**:
-Startup pass that polls the regions in active subscriptions and records pending alerts as `suppressed` to prevent a flood of historical alerts on restart.
+Startup pass that polls the regions in active subscriptions. A successful poll within the preceding 30 minutes lets a region recover alerts still within the dispatch window. Bootstrap suppresses other pending alerts and suppresses the entire recovery batch for any channel with more than five eligible alerts.
 
 ## Relationships
 
