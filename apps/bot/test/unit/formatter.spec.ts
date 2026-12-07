@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import type { PendingEBirdAlert } from "../../src/dispatch/AlertQueue.ts";
-import { planEBirdAlerts } from "../../src/dispatch/EBirdAlertFormatter.ts";
+import {
+  buildEBirdAlertEmbed,
+  groupEBirdAlerts,
+} from "../../src/dispatch/EBirdAlertFormatter.ts";
 
 it("groups alerts by channel, species, and location while keeping private locations private", () => {
   const alert: PendingEBirdAlert = {
@@ -34,58 +37,33 @@ it("groups alerts by channel, species, and location while keeping private locati
     videoCount: 0,
   };
 
-  const [grouped, separateChannel, separateLocation] = planEBirdAlerts([
-    alert,
-    later,
-    otherChannel,
-    privateAlert,
-  ]);
+  const groups = groupEBirdAlerts([alert, later, otherChannel, privateAlert]);
+  expect(groups).toEqual([[alert, later], [otherChannel], [privateAlert]]);
+  const [grouped, , privateLocation] = groups.map(buildEBirdAlertEmbed);
   expect(grouped).toMatchObject({
-    alerts: [alert, later],
-    channelId: "CH1",
-    message: {
-      embeds: [
-        {
-          color: 0x2ecc71,
-          description: expect.stringContaining(
-            "Reported at [Test Hotspot](https://ebird.org/hotspot/L001)",
-          ),
-          fields: [
-            {
-              name: "Details",
-              value:
-                "👥 2 new report(s); confirmed at location in the last week\n📷 4 photo(s) • 🔊 2 audio • 🎥 6 video(s)",
-            },
-          ],
-          footer: { text: "eBird taxon: verfly" },
-          title: "Vermilion Flycatcher - Santa Clara",
-          url: "https://ebird.org/checklist/S001",
-        },
-      ],
-    },
+    color: 0x2ecc71,
+    description: expect.stringContaining(
+      "Reported at [Test Hotspot](https://ebird.org/hotspot/L001)",
+    ),
+    fields: [
+      {
+        name: "Details",
+        value:
+          "👥 2 new report(s); confirmed at location in the last week\n📷 4 photo(s) • 🔊 2 audio • 🎥 6 video(s)",
+      },
+    ],
+    footer: { text: "eBird taxon: verfly" },
+    title: "Vermilion Flycatcher - Santa Clara",
+    url: "https://ebird.org/checklist/S001",
   });
-  expect(separateChannel).toMatchObject({
-    alerts: [otherChannel],
-    channelId: "CH2",
-  });
-  expect(separateLocation).toMatchObject({
-    alerts: [privateAlert],
-    message: {
-      embeds: [
-        {
-          color: 0xf1c40f,
-          description: expect.stringMatching(
-            /^Reported at a private location\n/,
-          ),
-          fields: [
-            {
-              name: "Details",
-              value:
-                "👥 1 new report(s); unconfirmed at location in the last week",
-            },
-          ],
-        },
-      ],
-    },
+  expect(privateLocation).toMatchObject({
+    color: 0xf1c40f,
+    description: expect.stringMatching(/^Reported at a private location\n/),
+    fields: [
+      {
+        name: "Details",
+        value: "👥 1 new report(s); unconfirmed at location in the last week",
+      },
+    ],
   });
 });

@@ -1,5 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { activeChannelSubscriptions } from "./AlertMatch.js";
 import type { Database } from "./Database.js";
 import { channelEBirdSubscriptions as subscriptions } from "./schema.js";
 
@@ -26,12 +27,7 @@ export const lockActiveEBirdChannelRegions = Effect.fnUntraced(function* (
   const regions = yield* db
     .select({ stateCode })
     .from(subscriptions)
-    .where(
-      and(
-        eq(subscriptions.channelId, channelId),
-        eq(subscriptions.active, true),
-      ),
-    )
+    .where(activeChannelSubscriptions(channelId))
     .groupBy(stateCode)
     // Keep lock acquisition ordered across channels.
     .orderBy(sql`hashtext(${stateCode})`);

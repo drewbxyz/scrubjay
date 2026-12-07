@@ -1,8 +1,7 @@
-import { DiscordREST } from "dfx";
+import { type Discord, DiscordREST } from "dfx";
 import { Context, Effect, Layer } from "effect";
-import type { DispatchPlan } from "./EBirdAlertFormatter.js";
 
-export type AlertMessage = DispatchPlan["message"];
+export type AlertMessage = Discord.MessageCreateRequest;
 
 export class AlertSender extends Context.Service<
   AlertSender,

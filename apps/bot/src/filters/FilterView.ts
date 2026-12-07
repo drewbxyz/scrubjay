@@ -1,7 +1,8 @@
-import { Discord } from "dfx";
+import type { Discord } from "dfx";
+import { rankedChoices } from "../commands/Autocomplete.js";
+import { listNavigation } from "../commands/ListNavigation.js";
 
-const PAGE_SIZE = 10;
-const COMPONENT = Discord.MessageComponentTypes;
+import { PAGE_SIZE, pageRange } from "../Pagination.js";
 
 type Species = {
   category?: string | undefined;
@@ -15,7 +16,7 @@ export const speciesLabel = ({ commonName, speciesCode }: Species) =>
 
 export function suggestSpecies<T extends Species>(
   input: string,
-  species: readonly T[],
+  species: Iterable<T>,
   value: (species: T) => string,
 ) {
   const normalize = (text: string) =>
@@ -33,20 +34,15 @@ export function suggestSpecies<T extends Species>(
     )
       return 1;
     const searchable = `${name} ${scientific} ${code}`;
-    return query.every((word) => searchable.includes(word)) ? 2 : 3;
+    return query.every((word) => searchable.includes(word)) ? 2 : undefined;
   };
-  return species
-    .map((entry) => ({ entry, rank: match(entry) }))
-    .filter(({ rank }) => rank < 3)
-    .sort((a, b) => a.rank - b.rank)
-    .slice(0, 25)
-    .map(({ entry }) => ({
-      name: `${speciesLabel(entry)}${entry.category === "issf" ? " · Subspecies" : ""}`.slice(
-        0,
-        100,
-      ),
-      value: value(entry),
-    }));
+  return rankedChoices(species, match).map((entry) => ({
+    name: `${speciesLabel(entry)}${entry.category === "issf" ? " · Subspecies" : ""}`.slice(
+      0,
+      100,
+    ),
+    value: value(entry),
+  }));
 }
 
 function escapeName(name: string) {
@@ -62,39 +58,10 @@ export function filterListView(
   const page = Math.min(Math.max(0, requested), last);
   const start = page * PAGE_SIZE;
   const entries = filters.slice(start, start + PAGE_SIZE);
-  const range =
-    entries.length === 1
-      ? String(start + 1)
-      : `${start + 1}–${start + entries.length}`;
-  const counts = new Map<string, number>();
-  for (const { commonName } of filters) {
-    counts.set(commonName, (counts.get(commonName) ?? 0) + 1);
-  }
+  const byName = Map.groupBy(filters, ({ commonName }) => commonName);
 
   return {
-    components: last
-      ? [
-          {
-            components: [
-              {
-                custom_id: `filter/list/nav/${page - 1}`,
-                disabled: page === 0,
-                label: "Previous",
-                style: Discord.ButtonStyleTypes.SECONDARY,
-                type: COMPONENT.BUTTON,
-              },
-              {
-                custom_id: `filter/list/nav/${page + 1}`,
-                disabled: page === last,
-                label: "Next",
-                style: Discord.ButtonStyleTypes.SECONDARY,
-                type: COMPONENT.BUTTON,
-              },
-            ],
-            type: COMPONENT.ACTION_ROW,
-          },
-        ]
-      : [],
+    components: listNavigation("filter", page, last),
     embeds: [
       {
         color: 0x4a90d9,
@@ -102,7 +69,7 @@ export function filterListView(
           ? entries
               .map((entry) => {
                 const name = escapeName(
-                  (counts.get(entry.commonName) ?? 0) > 1
+                  (byName.get(entry.commonName)?.length ?? 0) > 1
                     ? speciesLabel(entry)
                     : entry.commonName,
                 );
@@ -115,7 +82,7 @@ export function filterListView(
         footer: total
           ? {
               text: last
-                ? `${range} of ${total} · Use /filter remove`
+                ? `${pageRange(page, entries.length)} of ${total} · Use /filter remove`
                 : `${total} ${total === 1 ? "filter" : "filters"} · Use /filter remove`,
             }
           : undefined,

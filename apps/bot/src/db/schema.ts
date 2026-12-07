@@ -1,4 +1,4 @@
-import { defineRelations, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   boolean,
   check,
@@ -159,30 +159,4 @@ export const deliveries = pgTable(
       sql`"deliveries"."status" in ('sent', 'failed', 'expired', 'suppressed')`,
     ),
   ],
-);
-
-export const relations = defineRelations(
-  {
-    channelEBirdSubscriptions,
-    countyTimezones,
-    deliveries,
-    filteredSpecies,
-    locations,
-    observations,
-  },
-  (r) => ({
-    locations: {
-      observations: r.many.observations({
-        from: r.locations.id,
-        to: r.observations.locId,
-      }),
-    },
-    observations: {
-      location: r.one.locations({
-        from: r.observations.locId,
-        optional: false,
-        to: r.locations.id,
-      }),
-    },
-  }),
 );

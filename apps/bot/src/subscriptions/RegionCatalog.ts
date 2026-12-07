@@ -1,16 +1,19 @@
-import catalog from "./ebird-us-regions.json" with { type: "json" };
+import catalog from "@scrubjay/ebird/us-regions.json" with { type: "json" };
+import { rankedChoices } from "../commands/Autocomplete.js";
 
 const statewideLabel = (name: string) => `${name} — all counties`;
-const statewideChoices = catalog.states
-  .map(({ name, code }) => ({ name: statewideLabel(name), value: code }))
-  .sort((a, b) => a.name.localeCompare(b.name));
-
 const normalize = (text: string) =>
   text
     .normalize("NFKD")
     .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+const countyQuery = (input: string) =>
+  normalize(input)
+    .replace(/\bcounty\b/g, "")
+    .replace(/ +/g, " ")
     .trim();
 
 const regions = catalog.states
@@ -44,7 +47,9 @@ const regionsByCode = new Map(
   regions.map((region) => [region.choice.value, region]),
 );
 
-const CHOICE_LIMIT = 25;
+const statewide = regions.filter(
+  ({ choice, stateCode }) => choice.value === stateCode,
+);
 
 export function subscriptionRegionLabel(regionCode: string) {
   const code = regionCode.trim().toUpperCase();
@@ -61,15 +66,13 @@ export function suggestSubscriptionRegions(
   allowsState: (stateCode: string) => boolean,
 ) {
   if (!input.trim()) {
-    return statewideChoices
-      .filter(({ value }) => allowsState(value))
-      .slice(0, CHOICE_LIMIT);
+    return matchingChoices(
+      statewide.filter(({ stateCode }) => allowsState(stateCode)),
+      "",
+    );
   }
 
-  const query = normalize(input)
-    .replace(/\bcounty\b/g, "")
-    .replace(/ +/g, " ")
-    .trim();
+  const query = countyQuery(input);
   if (!query) return [];
 
   return matchingChoices(
@@ -84,29 +87,20 @@ type SearchRegion = Pick<
 >;
 
 function matchingChoices(candidates: SearchRegion[], query: string) {
-  if (!query)
-    return candidates.slice(0, CHOICE_LIMIT).map(({ choice }) => choice);
   const words = query.split(" ");
-  const exact = [];
-  const prefixes = [];
-  const matches = [];
-  for (const {
-    choice,
-    normalizedCode,
-    normalizedName,
-    words: regionWords,
-  } of candidates) {
-    if (query === normalizedCode || query === normalizedName) {
-      exact.push(choice);
-    } else if (normalizedName.startsWith(query)) {
-      prefixes.push(choice);
-    } else if (
-      words.every((word) => regionWords.some((entry) => entry.startsWith(word)))
-    ) {
-      matches.push(choice);
-    }
-  }
-  return [...exact, ...prefixes, ...matches].slice(0, CHOICE_LIMIT);
+  return rankedChoices(
+    candidates,
+    ({ normalizedCode, normalizedName, words: regionWords }) => {
+      if (!query || query === normalizedCode || query === normalizedName)
+        return 0;
+      if (normalizedName.startsWith(query)) return 1;
+      return words.every((word) =>
+        regionWords.some((entry) => entry.startsWith(word)),
+      )
+        ? 2
+        : undefined;
+    },
+  ).map(({ choice }) => choice);
 }
 
 export function suggestRemovalRegions(input: string, regionCodes: string[]) {
@@ -125,9 +119,6 @@ export function suggestRemovalRegions(input: string, regionCodes: string[]) {
     });
   }
   candidates.sort((a, b) => a.choice.name.localeCompare(b.choice.name));
-  const query = normalize(input)
-    .replace(/\bcounty\b/g, "")
-    .replace(/ +/g, " ")
-    .trim();
+  const query = countyQuery(input);
   return matchingChoices(candidates, query);
 }

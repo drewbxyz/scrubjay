@@ -1,31 +1,31 @@
-import { Cause, Clock, Effect, Option } from "effect";
+import { Cause, Clock, Effect, Layer, Option } from "effect";
 import {
+  FindMyWay,
   HttpRouter,
   HttpServerError,
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import { RateLimiter } from "effect/persistence";
 import { species } from "./data/species.ts";
-import { isValidApiKey } from "./middleware/auth.ts";
-import { createRateLimiter } from "./middleware/rate-limit.ts";
+import { errorResponse } from "./response.ts";
 import { makeObservationRoutes } from "./routes/ebird.routes.ts";
 
 export const routerConfig = {
+  ...FindMyWay.strictConfig,
   caseSensitive: false,
-  decodeStaticPath: false,
-  ignoreDuplicateSlashes: false,
   ignoreTrailingSlash: true,
   maxParamLength: Infinity,
-  useSemicolonDelimiter: false,
 };
 
+const apiKeys = new Set(["test-api-key", "dev-key-123"]);
 const notablePath = "/v2/data/obs/:regionCode/recent/notable";
 const taxonomyPath = "/v2/ref/taxonomy/ebird";
 const snapshotPath = "/__test/snapshot/:snapshot";
 
 export const AppLive = HttpRouter.use((router) =>
   Effect.gen(function* () {
-    const allowRequest = createRateLimiter();
+    const limiter = yield* RateLimiter.make;
     const { recentNotable, selectSnapshot } = yield* makeObservationRoutes;
 
     yield* router.addGlobalMiddleware((handle) =>
@@ -39,17 +39,22 @@ export const AppLive = HttpRouter.use((router) =>
           /^\/__test(?:\/|$)/i.test(pathname)
         ) {
           const apiKey = request.headers["x-ebirdapitoken"];
-          if (!apiKey || !isValidApiKey(apiKey)) {
-            return HttpServerResponse.jsonUnsafe(
-              { error: apiKey ? "Invalid API key" : "API key required" },
-              { status: 401 },
+          if (!apiKey || !apiKeys.has(apiKey)) {
+            return errorResponse(
+              401,
+              apiKey ? "Invalid API key" : "API key required",
             );
           }
-          if (!(yield* allowRequest(apiKey))) {
-            return HttpServerResponse.jsonUnsafe(
-              { error: "Rate limit exceeded" },
-              { status: 429 },
-            );
+          // The last millisecond of the 24-hour window still belongs to this quota.
+          const allowed = yield* Effect.isSuccess(
+            limiter.consume({
+              key: apiKey,
+              limit: 10_000,
+              window: 86_400_001,
+            }),
+          );
+          if (!allowed) {
+            return errorResponse(429, "Rate limit exceeded");
           }
         }
 
@@ -66,21 +71,11 @@ export const AppLive = HttpRouter.use((router) =>
             error.value instanceof HttpServerError.HttpServerError &&
             error.value.reason._tag === "RouteNotFound"
           ) {
-            return Effect.succeed(
-              HttpServerResponse.jsonUnsafe(
-                { error: "Endpoint not found" },
-                { status: 404 },
-              ),
-            );
+            return Effect.succeed(errorResponse(404, "Endpoint not found"));
           }
 
           return Effect.logError(cause).pipe(
-            Effect.as(
-              HttpServerResponse.jsonUnsafe(
-                { error: "Internal server error" },
-                { status: 500 },
-              ),
-            ),
+            Effect.as(errorResponse(500, "Internal server error")),
           );
         }),
       ),
@@ -130,4 +125,4 @@ export const AppLive = HttpRouter.use((router) =>
       yield* router.add("OPTIONS", path, optionsResponse);
     }
   }),
-);
+).pipe(Layer.provide(RateLimiter.layerStoreMemory));

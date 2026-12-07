@@ -53,30 +53,24 @@ test("serves API information and health publicly", async (t) => {
 test("protects the v2 prefix and keeps JSON error responses", async (t) => {
   const request = serveMock(t);
 
-  for (const path of [notablePath, "/V2/unknown", "/v2?query=1"]) {
-    const response = await request(path);
-    assert.equal(response.status, 401);
-    assert.deepEqual(await response.json(), { error: "API key required" });
+  for (const [path, key, status, error] of [
+    [notablePath, undefined, 401, "API key required"],
+    ["/V2/unknown", undefined, 401, "API key required"],
+    ["/v2?query=1", undefined, 401, "API key required"],
+    [notablePath, "invalid", 401, "Invalid API key"],
+    ["/v2/unknown", "dev-key-123", 404, "Endpoint not found"],
+    [notablePath.replace("/v2", "/%762"), undefined, 404, "Endpoint not found"],
+    [
+      notablePath.replace("US-CA", "ZZ"),
+      "test-api-key",
+      404,
+      "Region not found",
+    ],
+  ] as const) {
+    const response = await request(path, key);
+    assert.equal(response.status, status, path);
+    assert.deepEqual(await response.json(), { error }, path);
   }
-
-  const denied = await request(notablePath, "invalid");
-  assert.equal(denied.status, 401);
-  assert.deepEqual(await denied.json(), { error: "Invalid API key" });
-
-  const unknown = await request("/v2/unknown", "dev-key-123");
-  assert.equal(unknown.status, 404);
-  assert.deepEqual(await unknown.json(), { error: "Endpoint not found" });
-
-  const encodedPrefix = await request(notablePath.replace("/v2", "/%762"));
-  assert.equal(encodedPrefix.status, 404);
-  assert.deepEqual(await encodedPrefix.json(), { error: "Endpoint not found" });
-
-  const region = await request(
-    notablePath.replace("US-CA", "ZZ"),
-    "test-api-key",
-  );
-  assert.equal(region.status, 404);
-  assert.deepEqual(await region.json(), { error: "Region not found" });
 });
 
 test("serves a stable full snapshot with checklist and media metadata", async (t) => {
@@ -223,6 +217,7 @@ test("allows exactly 10,000 requests per key in a 24-hour window", async (t) => 
     Context.make(Clock.Clock, {
       ...clock,
       currentTimeMillis: Effect.sync(() => now),
+      currentTimeMillisUnsafe: () => now,
     }),
   );
   const missingPath = "/v2/unknown";
@@ -240,7 +235,11 @@ test("allows exactly 10,000 requests per key in a 24-hour window", async (t) => 
   assert.equal(otherKey.status, 404);
   await otherKey.text();
 
-  now += 24 * 60 * 60 * 1000 + 1;
+  now += 24 * 60 * 60 * 1000;
+  const atBoundary = await request(missingPath, "test-api-key");
+  assert.equal(atBoundary.status, 429);
+  await atBoundary.text();
+  now++;
   const reset = await request(missingPath, "test-api-key");
   assert.equal(reset.status, 404);
   await reset.text();

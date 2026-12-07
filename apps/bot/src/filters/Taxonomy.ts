@@ -1,6 +1,6 @@
 import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { sql } from "drizzle-orm";
-import { Clock, Context, Effect, Layer, Schedule } from "effect";
+import { Array as Arr, Clock, Context, Effect, Layer, Schedule } from "effect";
 import { Database } from "../db/Database.js";
 import { ebirdTaxonomy } from "../db/schema.js";
 
@@ -47,13 +47,10 @@ export const replaceTaxonomy = Effect.fn("Taxonomy.replace")(function* (
   yield* db.transaction((tx) =>
     Effect.gen(function* () {
       yield* tx.delete(ebirdTaxonomy);
-      for (let offset = 0; offset < rows.length; offset += BATCH_SIZE) {
-        yield* tx.insert(ebirdTaxonomy).values(
-          rows.slice(offset, offset + BATCH_SIZE).map((row) => ({
-            ...row,
-            refreshedAt,
-          })),
-        );
+      for (const batch of Arr.chunksOf(rows, BATCH_SIZE)) {
+        yield* tx
+          .insert(ebirdTaxonomy)
+          .values(batch.map((row) => ({ ...row, refreshedAt })));
       }
       yield* tx.execute(migrateLegacyFilters);
     }),

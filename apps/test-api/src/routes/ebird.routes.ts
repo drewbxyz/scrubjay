@@ -1,4 +1,4 @@
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Struct } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   createSnapshots,
@@ -6,37 +6,24 @@ import {
   type ObservationPayload,
   observationRegions,
 } from "../data/observations.ts";
+import { errorResponse } from "../response.ts";
 
-function simpleObservation({
-  comName,
-  howMany,
-  lat,
-  lng,
-  locationPrivate,
-  locId,
-  locName,
-  obsDt,
-  obsReviewed,
-  obsValid,
-  sciName,
-  speciesCode,
-  subId,
-}: ObservationPayload) {
-  return {
-    comName,
-    howMany,
-    lat,
-    lng,
-    locationPrivate,
-    locId,
-    locName,
-    obsDt,
-    obsReviewed,
-    obsValid,
-    sciName,
-    speciesCode,
-    subId,
-  };
+function simpleObservation(payload: ObservationPayload) {
+  return Struct.pick(payload, [
+    "comName",
+    "howMany",
+    "lat",
+    "lng",
+    "locationPrivate",
+    "locId",
+    "locName",
+    "obsDt",
+    "obsReviewed",
+    "obsValid",
+    "sciName",
+    "speciesCode",
+    "subId",
+  ]);
 }
 
 function parseLimit(
@@ -56,18 +43,12 @@ export const makeObservationRoutes = Effect.gen(function* () {
 
   const selectSnapshot = Effect.gen(function* () {
     const { snapshot } = yield* HttpRouter.params;
-    if (
-      snapshot !== "baseline" &&
-      snapshot !== "updated" &&
-      snapshot !== "malformed"
-    ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "Snapshot not found" },
-        { status: 404 },
-      );
+    const name = Struct.keys(snapshots).find((name) => name === snapshot);
+    if (!name) {
+      return errorResponse(404, "Snapshot not found");
     }
 
-    activeSnapshot = snapshots[snapshot];
+    activeSnapshot = snapshots[name];
     return HttpServerResponse.jsonUnsafe({ snapshot });
   });
 
@@ -77,10 +58,7 @@ export const makeObservationRoutes = Effect.gen(function* () {
       yield* HttpServerRequest.ParsedSearchParams;
 
     if (!regionCode || !observationRegions.has(regionCode)) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "Region not found" },
-        { status: 404 },
-      );
+      return errorResponse(404, "Region not found");
     }
 
     const daysBack = parseLimit(back, 14, 30);
@@ -93,10 +71,7 @@ export const makeObservationRoutes = Effect.gen(function* () {
         (value) => value !== undefined && value !== "true" && value !== "false",
       )
     ) {
-      return HttpServerResponse.jsonUnsafe(
-        { error: "Invalid observation query parameters" },
-        { status: 400 },
-      );
+      return errorResponse(400, "Invalid observation query parameters");
     }
 
     const cutoff = (yield* Clock.currentTimeMillis) - daysBack * dayMs;

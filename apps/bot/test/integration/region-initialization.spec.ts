@@ -1,17 +1,8 @@
 import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import { sql } from "drizzle-orm";
-import { ConfigProvider, Effect, Fiber, Layer, ManagedRuntime } from "effect";
+import { Effect, Fiber, Layer, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
-import type { Pool } from "pg";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DatabaseLive } from "../../src/db/Database.ts";
 import {
   deliveries,
@@ -23,33 +14,45 @@ import { HealthStateLive } from "../../src/health/HealthState.ts";
 import { Ingest, IngestLive } from "../../src/ingest/Ingest.ts";
 import { subscribe } from "../../src/subscriptions/Subscriptions.ts";
 import {
-  createTestDb,
+  integrationDatabase,
   seedSubscription,
-  type TestDb,
-  truncateAll,
+  testConfig,
+  waitForBlockedLock,
 } from "../support/db.ts";
 import { observation } from "../support/ebird.ts";
+import { eventually } from "../support/eventually.ts";
 
-let db: TestDb;
-let pool: Pool;
+const pg = integrationDatabase();
 
 const fetchEBird = vi.fn<(url: URL) => Promise<Response>>();
 const snapshot = (...subIds: string[]) =>
   Response.json(subIds.map((subId) => observation(subId)));
 
+async function expectSuppressedHistory(...channels: string[]) {
+  const { alertId, channelId, status } = deliveries;
+  const history = await pg.db
+    .select({ alertId, channelId, status })
+    .from(deliveries)
+    .orderBy(channelId);
+  expect(history).toEqual(
+    channels.sort().map((channelId) => ({
+      alertId: "verfly:history",
+      channelId,
+      status: "suppressed",
+    })),
+  );
+}
+
 function makeRuntime() {
   return ManagedRuntime.make(
-    Layer.mergeAll(IngestLive, AlertQueueLive).pipe(
+    Layer.merge(IngestLive, AlertQueueLive).pipe(
       Layer.provideMerge(DatabaseLive),
       Layer.provide([HealthStateLive, EBirdClient.layer]),
       Layer.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromUnknown({
-            DATABASE_URL: pool.options.connectionString,
-            EBIRD_BASE_URL: "http://ebird.test",
-            EBIRD_TOKEN: "test-api-key",
-          }),
-        ),
+        testConfig(pg.pool, {
+          EBIRD_BASE_URL: "http://ebird.test",
+          EBIRD_TOKEN: "test-api-key",
+        }),
       ),
     ),
   );
@@ -58,16 +61,7 @@ function makeRuntime() {
 const bootstrap = Ingest.use((ingest) => ingest.bootstrap);
 const poll = Ingest.use((ingest) => ingest.poll(Effect.void));
 
-beforeAll(async () => {
-  ({ db, pool } = await createTestDb());
-});
-
-afterAll(async () => {
-  await pool?.end();
-});
-
 beforeEach(async () => {
-  await truncateAll(db);
   fetchEBird.mockReset();
   vi.stubGlobal("fetch", fetchEBird);
 });
@@ -75,11 +69,11 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 it("only advances each row's last_updated when its stored data changes", async () => {
-  const runtime = makeRuntime();
+  await using runtime = makeRuntime();
   const row = observation("repeat");
   const stamps = async () =>
     (
-      await pool.query(`
+      await pg.pool.query(`
     SELECT o.last_updated::text AS observation, l.last_updated::text AS location,
            o.how_many, l.name
     FROM observations o JOIN locations l ON l.id = o.location_id
@@ -90,55 +84,47 @@ it("only advances each row's last_updated when its stored data changes", async (
     await runtime.runPromise(poll);
     return stamps();
   };
-  try {
-    await seedSubscription(db);
-    await ingest();
-    // Make a timestamp refresh observable even on a fast database.
-    await pool.query("UPDATE observations SET last_updated = '2000-01-01'");
-    await pool.query("UPDATE locations SET last_updated = '2000-01-01'");
-    const original = await stamps();
-    expect(await ingest()).toEqual(original);
-    row.howMany++;
-    const changed = await ingest();
-    expect(changed.how_many).toBe(row.howMany);
-    expect(changed.observation).not.toBe(original.observation);
-    expect(changed.location).toBe(original.location);
-    row.locName = "Updated hotspot";
-    const renamed = await ingest();
-    expect(renamed.name).toBe(row.locName);
-    expect(renamed.location).not.toBe(original.location);
-    expect(renamed.observation).toBe(changed.observation);
-  } finally {
-    await runtime.dispose();
-  }
+  await seedSubscription(pg.db);
+  await ingest();
+  // Make a timestamp refresh observable even on a fast database.
+  await pg.pool.query("UPDATE observations SET last_updated = '2000-01-01'");
+  await pg.pool.query("UPDATE locations SET last_updated = '2000-01-01'");
+  const original = await stamps();
+  expect(await ingest()).toEqual(original);
+  row.howMany++;
+  const changed = await ingest();
+  expect(changed.how_many).toBe(row.howMany);
+  expect(changed.observation).not.toBe(original.observation);
+  expect(changed.location).toBe(original.location);
+  row.locName = "Updated hotspot";
+  const renamed = await ingest();
+  expect(renamed.name).toBe(row.locName);
+  expect(renamed.location).not.toBe(original.location);
+  expect(renamed.observation).toBe(changed.observation);
 });
 
 it("suppresses the first successful snapshot of a newly subscribed state before waking dispatch", async () => {
-  const runtime = makeRuntime();
-  let wakeCount = 0;
-  const pollAndReadQueue = Effect.gen(function* () {
-    const ingest = yield* Ingest;
-    const queue = yield* AlertQueue;
-    yield* ingest.poll(
-      queue.pendingEBirdAlerts().pipe(
-        Effect.tap((pending) =>
-          Effect.sync(() => {
-            wakeCount++;
-            expect(pending).toEqual([]);
-          }),
-        ),
-        Effect.asVoid,
-        Effect.orDie,
-      ),
-    );
-  });
+  {
+    await using runtime = makeRuntime();
+    let wakeCount = 0;
+    const pollAndReadQueue = Effect.gen(function* () {
+      const ingest = yield* Ingest;
+      const queue = yield* AlertQueue;
+      yield* ingest.poll(
+        Effect.gen(function* () {
+          wakeCount++;
+          expect(yield* queue.pendingEBirdAlerts().pipe(Effect.orDie)).toEqual(
+            [],
+          );
+        }),
+      );
+    });
 
-  try {
     await runtime.runPromise(bootstrap);
     await runtime.runPromise(subscribe("statewide", "US-CA"));
     await runtime.runPromise(subscribe("county", "US-CA-085"));
     await runtime.runPromise(subscribe("other-county", "US-CA-001"));
-    await seedSubscription(db, {
+    await seedSubscription(pg.db, {
       active: false,
       channelId: "inactive-state",
       stateCode: "US-OR",
@@ -147,7 +133,7 @@ it("suppresses the first successful snapshot of a newly subscribed state before 
     fetchEBird.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await runtime.runPromise(pollAndReadQueue);
     expect(wakeCount).toBe(0);
-    expect(await db.select().from(initializedEBirdRegions)).toEqual([]);
+    expect(await pg.db.select().from(initializedEBirdRegions)).toEqual([]);
 
     fetchEBird.mockResolvedValueOnce(snapshot("history"));
     await runtime.runPromise(pollAndReadQueue);
@@ -156,153 +142,120 @@ it("suppresses the first successful snapshot of a newly subscribed state before 
       "/v2/data/obs/US-CA/recent/notable",
       "/v2/data/obs/US-CA/recent/notable",
     ]);
-    const history = await db.select().from(deliveries);
-    expect(history).toHaveLength(2);
-    expect(history).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          alertId: "verfly:history",
-          channelId: "county",
-          status: "suppressed",
-        }),
-        expect.objectContaining({
-          alertId: "verfly:history",
-          channelId: "statewide",
-          status: "suppressed",
-        }),
-      ]),
-    );
-  } finally {
-    await runtime.dispose();
+    await expectSuppressedHistory("county", "statewide");
   }
 
-  const restarted = makeRuntime();
-  try {
-    fetchEBird.mockResolvedValueOnce(
-      Response.json([
-        observation("history"),
-        { subId: "malformed" },
-        observation("fresh"),
-      ]),
-    );
-    await restarted.runPromise(poll);
-    const pending = await restarted.runPromise(
-      AlertQueue.use((queue) => queue.pendingEBirdAlerts()),
-    );
-    expect(pending.map(({ channelId, subId }) => [channelId, subId])).toEqual([
-      ["county", "fresh"],
-      ["statewide", "fresh"],
-    ]);
-  } finally {
-    await restarted.dispose();
-  }
+  await using restarted = makeRuntime();
+  fetchEBird.mockResolvedValueOnce(
+    Response.json([
+      observation("history"),
+      { subId: "malformed" },
+      observation("fresh"),
+    ]),
+  );
+  await restarted.runPromise(poll);
+  const pending = await restarted.runPromise(
+    AlertQueue.use((queue) => queue.pendingEBirdAlerts()),
+  );
+  expect(pending.map(({ channelId, subId }) => [channelId, subId])).toEqual([
+    ["county", "fresh"],
+    ["statewide", "fresh"],
+  ]);
 });
 
 it("only attempts missing eBird deliveries when establishing a regional baseline", async () => {
-  const runtime = makeRuntime();
-  try {
-    await seedSubscription(db, { channelId: "one" });
-    await seedSubscription(db, { channelId: "two" });
-    const known = {
-      alertId: "verfly:known",
-      channelId: "one",
-      kind: "ebird",
-      status: "sent",
-    } as const;
-    const seeded = await db
-      .insert(deliveries)
-      .values([known, { ...known, channelId: "two", kind: "rss" }])
-      .returning();
-    fetchEBird.mockResolvedValueOnce(snapshot("known", "new"));
-    await runtime.runPromise(poll);
-    const rows = await db.select().from(deliveries).orderBy(deliveries.id);
-    expect(
-      rows
-        .slice(2)
-        .map((r) => [r.alertId, r.channelId, r.kind, r.status])
-        .sort(),
-    ).toEqual([
-      ["verfly:known", "two", "ebird", "suppressed"],
-      ["verfly:new", "one", "ebird", "suppressed"],
-      ["verfly:new", "two", "ebird", "suppressed"],
-    ]);
-    expect(rows[0]).toMatchObject(known);
-    // Even an INSERT discarded by ON CONFLICT consumes a sequence value.
-    const {
-      rows: [sequence],
-    } = await pool.query("SELECT last_value FROM deliveries_id_seq");
-    expect(Number(sequence.last_value)).toBe(
-      Math.max(...seeded.map((row) => row.id)) + 3,
-    );
-  } finally {
-    await runtime.dispose();
-  }
+  await using runtime = makeRuntime();
+  await seedSubscription(pg.db, { channelId: "one" });
+  await seedSubscription(pg.db, { channelId: "two" });
+  const known = {
+    alertId: "verfly:known",
+    channelId: "one",
+    kind: "ebird",
+    status: "sent",
+  } as const;
+  const seeded = await pg.db
+    .insert(deliveries)
+    .values([known, { ...known, channelId: "two", kind: "rss" }])
+    .returning();
+  fetchEBird.mockResolvedValueOnce(snapshot("known", "new"));
+  await runtime.runPromise(poll);
+  const rows = await pg.db.select().from(deliveries).orderBy(deliveries.id);
+  expect(
+    rows
+      .slice(2)
+      .map((r) => [r.alertId, r.channelId, r.kind, r.status])
+      .sort(),
+  ).toEqual([
+    ["verfly:known", "two", "ebird", "suppressed"],
+    ["verfly:new", "one", "ebird", "suppressed"],
+    ["verfly:new", "two", "ebird", "suppressed"],
+  ]);
+  expect(rows[0]).toMatchObject(known);
+  // Even an INSERT discarded by ON CONFLICT consumes a sequence value.
+  const {
+    rows: [sequence],
+  } = await pg.pool.query("SELECT last_value FROM deliveries_id_seq");
+  expect(Number(sequence.last_value)).toBe(
+    Math.max(...seeded.map((row) => row.id)) + 3,
+  );
 });
 
 it("rolls back observations and initialization if suppression fails during a poll", async () => {
-  const runtime = makeRuntime();
+  await using runtime = makeRuntime();
   const wake = vi.fn();
   const pollAndWake = Ingest.use((ingest) => ingest.poll(Effect.sync(wake)));
+  await runtime.runPromise(subscribe("channel", "US-CA"));
+  await pg.db.execute(
+    sql`ALTER TABLE deliveries ADD CONSTRAINT reject_region_suppression CHECK (status <> 'suppressed')`,
+  );
   try {
-    await runtime.runPromise(subscribe("channel", "US-CA"));
-    await db.execute(
-      sql`ALTER TABLE deliveries ADD CONSTRAINT reject_region_suppression CHECK (status <> 'suppressed')`,
-    );
-    try {
-      fetchEBird.mockResolvedValueOnce(snapshot("history"));
-      await runtime.runPromise(pollAndWake);
-      expect(wake).not.toHaveBeenCalled();
-      expect(await db.select().from(observations)).toEqual([]);
-      expect(await db.select().from(initializedEBirdRegions)).toEqual([]);
-    } finally {
-      await db.execute(
-        sql`ALTER TABLE deliveries DROP CONSTRAINT reject_region_suppression`,
-      );
-    }
-
     fetchEBird.mockResolvedValueOnce(snapshot("history"));
     await runtime.runPromise(pollAndWake);
-    expect(wake).toHaveBeenCalledOnce();
-    expect(await db.select().from(deliveries)).toEqual([
-      expect.objectContaining({
-        alertId: "verfly:history",
-        status: "suppressed",
-      }),
-    ]);
+    expect(wake).not.toHaveBeenCalled();
+    expect(await pg.db.select().from(observations)).toEqual([]);
+    expect(await pg.db.select().from(initializedEBirdRegions)).toEqual([]);
   } finally {
-    await runtime.dispose();
+    await pg.db.execute(
+      sql`ALTER TABLE deliveries DROP CONSTRAINT reject_region_suppression`,
+    );
   }
+
+  fetchEBird.mockResolvedValueOnce(snapshot("history"));
+  await runtime.runPromise(pollAndWake);
+  expect(wake).toHaveBeenCalledOnce();
+  expect(await pg.db.select().from(deliveries)).toEqual([
+    expect.objectContaining({
+      alertId: "verfly:history",
+      status: "suppressed",
+    }),
+  ]);
 });
 
 it("reestablishes a suppressed baseline after a failed bootstrap fetch for an initialized state", async () => {
-  const runtime = makeRuntime();
-  try {
-    await runtime.runPromise(subscribe("channel", "US-CA"));
-    fetchEBird.mockResolvedValueOnce(snapshot());
-    await runtime.runPromise(poll);
-    expect(await db.select().from(initializedEBirdRegions)).toEqual([
-      { stateCode: "US-CA" },
-    ]);
+  await using runtime = makeRuntime();
+  await runtime.runPromise(subscribe("channel", "US-CA"));
+  fetchEBird.mockResolvedValueOnce(snapshot());
+  await runtime.runPromise(poll);
+  expect(await pg.db.select().from(initializedEBirdRegions)).toEqual([
+    { stateCode: "US-CA" },
+  ]);
 
-    fetchEBird.mockResolvedValueOnce(new Response(null, { status: 404 }));
-    await runtime.runPromise(bootstrap);
-    expect(await db.select().from(initializedEBirdRegions)).toEqual([]);
+  fetchEBird.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await runtime.runPromise(bootstrap);
+  expect(await pg.db.select().from(initializedEBirdRegions)).toEqual([]);
 
-    fetchEBird.mockResolvedValueOnce(snapshot("backlog"));
-    await runtime.runPromise(poll);
-    expect(await db.select().from(deliveries)).toEqual([
-      expect.objectContaining({
-        alertId: "verfly:backlog",
-        status: "suppressed",
-      }),
-    ]);
-  } finally {
-    await runtime.dispose();
-  }
+  fetchEBird.mockResolvedValueOnce(snapshot("backlog"));
+  await runtime.runPromise(poll);
+  expect(await pg.db.select().from(deliveries)).toEqual([
+    expect.objectContaining({
+      alertId: "verfly:backlog",
+      status: "suppressed",
+    }),
+  ]);
 });
 
 it("polls two states at once and leaves observations from a cooldown-skipped state pending", async () => {
-  const runtime = makeRuntime();
+  await using runtime = makeRuntime();
   const states = ["US-CA", "US-OR", "US-WA"];
   const regionFromUrl = (url: URL) => {
     const region = url.pathname.split("/")[4];
@@ -328,9 +281,9 @@ it("polls two states at once and leaves observations from a cooldown-skipped sta
         });
 
         const limitedPoll = yield* Effect.forkChild(poll);
-        yield* Effect.promise(() =>
-          vi.waitFor(() => expect(fetchEBird).toHaveBeenCalledTimes(2)),
-        );
+        yield* eventually(() => {
+          expect(fetchEBird).toHaveBeenCalledTimes(2);
+        });
         release.resolve();
         yield* Fiber.join(limitedPoll);
 
@@ -362,13 +315,12 @@ it("polls two states at once and leaves observations from a cooldown-skipped sta
     );
   } finally {
     release.resolve();
-    await runtime.dispose();
   }
 });
 
 it("suppresses history for a subscription added during first-state persistence", async () => {
-  const runtime = makeRuntime();
-  const connection = await pool.connect();
+  await using runtime = makeRuntime();
+  const connection = await pg.pool.connect();
   let polling: Promise<void> | undefined;
   let subscribing: Promise<boolean> | undefined;
   try {
@@ -378,55 +330,18 @@ it("suppresses history for a subscription added during first-state persistence",
 
     fetchEBird.mockResolvedValueOnce(snapshot("history"));
     polling = runtime.runPromise(poll);
-    await vi.waitFor(async () => {
-      const blocked = await pool.query(sqlBlockedSuppression);
-      expect(blocked.rowCount).toBe(1);
-    });
+    await waitForBlockedLock(pg.pool, "delivery write");
 
     subscribing = runtime.runPromise(subscribe("arriving-channel", "US-CA"));
-    await vi.waitFor(async () => {
-      const blocked = await pool.query(sqlBlockedRegionLock);
-      expect(blocked.rowCount).toBe(1);
-    });
+    await waitForBlockedLock(pg.pool, "region");
   } finally {
     try {
       await connection.query("ROLLBACK");
       await Promise.all([polling, subscribing]);
     } finally {
       connection.release();
-      await runtime.dispose();
     }
   }
 
-  const history = await db.select().from(deliveries);
-  expect(history).toHaveLength(2);
-  expect(history).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({
-        alertId: "verfly:history",
-        channelId: "existing-channel",
-        status: "suppressed",
-      }),
-      expect.objectContaining({
-        alertId: "verfly:history",
-        channelId: "arriving-channel",
-        status: "suppressed",
-      }),
-    ]),
-  );
+  await expectSuppressedHistory("existing-channel", "arriving-channel");
 });
-
-const sqlBlockedSuppression = `
-  SELECT 1 FROM pg_locks
-  WHERE relation = 'deliveries'::regclass
-    AND mode = 'RowExclusiveLock'
-    AND NOT granted
-    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-`;
-
-const sqlBlockedRegionLock = `
-  SELECT 1 FROM pg_locks
-  WHERE locktype = 'advisory'
-    AND NOT granted
-    AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-`;
