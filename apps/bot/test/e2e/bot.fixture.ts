@@ -83,7 +83,11 @@ export async function startBot(
             );
             return;
           }
-          reply = { code: "fixture-support" };
+          reply = {
+            code: "fixture-support",
+            guild: { name: "Birding *Help* Desk" },
+            type: 0,
+          };
           break;
         case "GET /api/v10/gateway/bot":
           reply = {

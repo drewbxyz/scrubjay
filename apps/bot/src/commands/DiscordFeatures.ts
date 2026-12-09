@@ -3,7 +3,7 @@ import { DiscordREST } from "dfx";
 import { DiscordGateway } from "dfx/gateway";
 import { Cause, Config, Effect, Layer, Option, Schema } from "effect";
 import { handleFilterReaction } from "../filters/FilterReactions.js";
-import { applicationCommands, handleInteraction } from "./DiscordCommands.js";
+import { makeDiscordCommands, supportCommand } from "./DiscordCommands.js";
 
 const thresholdConfig = Config.schema(
   Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
@@ -32,13 +32,15 @@ export const DiscordFeaturesLive = Layer.effectDiscard(
       Config.String("DEVELOPMENT_GUILD_ID"),
     );
     const supportChannelId = yield* supportChannelConfig;
-    const commands = applicationCommands(supportChannelId);
+    const { commands, handleInteraction } = makeDiscordCommands(
+      supportChannelId ? [supportCommand(supportChannelId)] : [],
+    );
     const gateway = yield* DiscordGateway;
     const rest = yield* DiscordREST;
     const application = yield* DiscordApplication;
     yield* Effect.forkScoped(
       gateway.handleDispatch("INTERACTION_CREATE", (event) =>
-        Effect.suspend(() => handleInteraction(event, supportChannelId)).pipe(
+        Effect.suspend(() => handleInteraction(event)).pipe(
           safely("Failed to process Discord interaction"),
         ),
       ),

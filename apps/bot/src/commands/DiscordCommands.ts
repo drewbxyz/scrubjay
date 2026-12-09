@@ -76,7 +76,7 @@ const managementCommand = (
   type: Discord.ApplicationCommandType.CHAT,
 });
 
-const commands = [
+const builtInCommands = [
   {
     description: "Responds with latency",
     name: "ping",
@@ -105,20 +105,6 @@ const commands = [
     },
   ),
 ] satisfies Discord.ApplicationCommandCreateRequest[];
-
-export const applicationCommands = (
-  supportChannelId: string | undefined,
-): Discord.ApplicationCommandCreateRequest[] =>
-  supportChannelId
-    ? [
-        ...commands,
-        {
-          description: "Get an invite to the ScrubJay support server",
-          name: "support",
-          type: Discord.ApplicationCommandType.CHAT,
-        },
-      ]
-    : commands;
 
 const hasAdministrator = (interaction: Discord.APIInteraction) =>
   "guild_id" in interaction &&
@@ -273,7 +259,6 @@ function managementOptions(
 
 const handleSlashCommand = (
   interaction: Discord.APIApplicationCommandInteraction,
-  supportChannelId: string | undefined,
 ) => {
   const { data } = interaction;
   if (data.type !== Discord.ApplicationCommandType.CHAT) return Effect.void;
@@ -291,33 +276,6 @@ const handleSlashCommand = (
             false,
           ),
         );
-      }),
-    );
-  }
-
-  if (data.name === "support") {
-    return run(interaction, "support", ({ ack, edit }) =>
-      Effect.gen(function* () {
-        if (!supportChannelId) {
-          yield* ack(
-            reply(
-              "The ScrubJay support server hasn’t been configured yet.",
-              true,
-            ),
-          );
-          return;
-        }
-
-        yield* ack(defer);
-        const rest = yield* DiscordREST;
-        const { code } = yield* rest.createChannelInvite(supportChannelId, {
-          max_age: 3600,
-          max_uses: 1,
-          unique: true,
-        });
-        yield* edit({
-          content: `Join the ScrubJay support server: <https://discord.gg/${code}>`,
-        });
       }),
     );
   }
@@ -476,15 +434,61 @@ const handleAutocomplete = (
   });
 };
 
-export const handleInteraction = (
-  interaction: Discord.APIInteraction,
-  supportChannelId?: string,
-) => {
-  if (interaction.type === INTERACTION.APPLICATION_COMMAND_AUTOCOMPLETE)
-    return handleAutocomplete(interaction);
-  if (interaction.type === INTERACTION.APPLICATION_COMMAND)
-    return handleSlashCommand(interaction, supportChannelId);
-  if (interaction.type === INTERACTION.MESSAGE_COMPONENT)
-    return handleComponent(interaction);
-  return Effect.void;
+type SlashCommand = {
+  definition: Discord.ApplicationCommandCreateRequest;
+  handle: (
+    interaction: Discord.APIApplicationCommandInteraction,
+  ) => Effect.Effect<void, never, DiscordREST>;
 };
+
+export const supportCommand = (channelId: string): SlashCommand => ({
+  definition: {
+    description: "Get an invite to the ScrubJay support server",
+    name: "support",
+    type: Discord.ApplicationCommandType.CHAT,
+  },
+  handle: (interaction) =>
+    run(interaction, "support", ({ ack, edit }) =>
+      Effect.gen(function* () {
+        yield* ack(defer);
+        const rest = yield* DiscordREST;
+        const invite = yield* rest.createChannelInvite(channelId, {
+          max_age: 3600,
+          max_uses: 1,
+          unique: true,
+        });
+        const name = "guild" in invite ? invite.guild?.name?.trim() : undefined;
+        const destination = name
+          ? name.replaceAll(/[\\`*_~|<>[\]()]/g, "\\$&")
+          : "the support server";
+        yield* edit({
+          content: `Join ${destination}: <https://discord.gg/${invite.code}>`,
+        });
+      }),
+    ),
+});
+
+export const makeDiscordCommands = (
+  extraCommands: readonly SlashCommand[] = [],
+) => ({
+  commands: [
+    ...builtInCommands,
+    ...extraCommands.map(({ definition }) => definition),
+  ],
+  handleInteraction: (interaction: Discord.APIInteraction) => {
+    if (interaction.type === INTERACTION.APPLICATION_COMMAND_AUTOCOMPLETE)
+      return handleAutocomplete(interaction);
+    if (interaction.type === INTERACTION.APPLICATION_COMMAND) {
+      if (interaction.data.type === Discord.ApplicationCommandType.CHAT) {
+        const extra = extraCommands.find(
+          ({ definition }) => definition.name === interaction.data.name,
+        );
+        if (extra) return extra.handle(interaction);
+      }
+      return handleSlashCommand(interaction);
+    }
+    if (interaction.type === INTERACTION.MESSAGE_COMPONENT)
+      return handleComponent(interaction);
+    return Effect.void;
+  },
+});

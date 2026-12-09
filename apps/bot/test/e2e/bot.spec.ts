@@ -164,10 +164,7 @@ it("exits on a migration failure before contacting Discord or eBird", async () =
 });
 
 it.each([
-  [
-    false,
-    "Join the ScrubJay support server: <https://discord.gg/fixture-support>",
-  ],
+  [false, "Join Birding \\*Help\\* Desk: <https://discord.gg/fixture-support>"],
   [true, "Something went wrong running that command."],
 ])("defers /support privately and handles invite permission denial (%s)", async (deny, content) => {
   // Exercise a configured bot on both registration routes.
@@ -208,28 +205,11 @@ it.each([
 
 it.each([
   undefined,
+  " ",
   "https://example.com/invite",
-])("replies privately without creating an invite for invalid configuration (%s)", async (target) => {
+])("does not register /support without a valid channel ID (%s)", async (target) => {
   const bot = await startBot(target, false, true);
   expect(bot.registeredCommands()).not.toContainEqual(
     expect.objectContaining({ name: "support" }),
-  );
-  const callback = await bot.command("support", undefined, "0");
-  await vi.waitFor(() => {
-    expect(bot.received).toContainEqual({
-      body: {
-        data: {
-          allowed_mentions: { parse: [] },
-          content: "The ScrubJay support server hasn’t been configured yet.",
-          flags: 64,
-        },
-        type: 4,
-      },
-      method: "POST",
-      path: callback,
-    });
-  });
-  expect(bot.received.some(({ path }) => path === supportInvitePath)).toBe(
-    false,
   );
 });
