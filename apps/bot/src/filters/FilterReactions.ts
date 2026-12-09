@@ -1,6 +1,8 @@
+import { DiscordApplication } from "@scrubjay/discord/DiscordGateway";
 import { type Discord, DiscordREST } from "dfx";
+import { DiscordGateway } from "dfx/gateway";
 import { and, eq } from "drizzle-orm";
-import { Effect } from "effect";
+import { Cause, Config, Effect, Layer, Schema } from "effect";
 import { Database } from "../db/Database.js";
 import { observations } from "../db/schema.js";
 import { alertSpeciesCode } from "../dispatch/EBirdAlertFormatter.js";
@@ -89,3 +91,32 @@ export const handleFilterReaction = (
       });
     }
   });
+
+const thresholdConfig = Config.schema(
+  Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  "FILTER_REACTION_THRESHOLD",
+).pipe(Config.withDefault(3));
+
+export const FilterReactionsLive = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const threshold = yield* thresholdConfig;
+    const gateway = yield* DiscordGateway;
+    const application = yield* DiscordApplication;
+    yield* Effect.forkScoped(
+      gateway.handleDispatch("MESSAGE_REACTION_ADD", (event) =>
+        handleFilterReaction(
+          application.bot?.id ?? application.id,
+          threshold,
+          event,
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.interrupt
+              : Effect.logError("Failed to process filter reaction", cause),
+          ),
+        ),
+      ),
+      { startImmediately: true },
+    );
+  }),
+);

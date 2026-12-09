@@ -1,12 +1,15 @@
 import { EBirdObservation } from "@scrubjay/ebird";
-import { type Discord, DiscordREST } from "dfx";
+import { type Discord, DiscordREST, Ix } from "dfx";
+import { handlers } from "dfx/Interactions/handlers";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Pool } from "pg";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { filterInteractions } from "../../src/commands/FilterCommand.js";
+import { withInteractionCallbacks } from "../../src/commands/InteractionResponse.js";
 import {
-  commands,
-  handleInteraction,
-} from "../../src/commands/DiscordCommands.js";
+  subscriptionDefinition,
+  subscriptionInteractions,
+} from "../../src/commands/SubscriptionCommand.js";
 import { Database, DatabaseLive } from "../../src/db/Database.js";
 import { AlertQueue, AlertQueueLive } from "../../src/dispatch/AlertQueue.js";
 import { handleFilterReaction } from "../../src/filters/FilterReactions.js";
@@ -142,17 +145,31 @@ describe("Effect subscription operations and Discord interactions", () => {
     allowedStates?: string,
   ) =>
     runDatabase(
-      handleInteraction({
-        application_id: "application-id",
-        channel: { id: channelId, type: 0 },
-        guild_id: "guild-id",
-        id: ((BigInt(Date.now()) - 1_420_070_400_000n) << 22n).toString(),
-        member: { permissions: "8" },
-        token: "interaction-token",
-        ...interaction,
-      } as unknown as Discord.APIInteraction).pipe(
-        Effect.provide(withDiscord([flycatcher, whistlingSwan])),
-      ),
+      Effect.gen(function* () {
+        const fixtureInteraction = {
+          application_id: "application-id",
+          channel: { id: channelId, type: 0 },
+          guild_id: "guild-id",
+          id: ((BigInt(Date.now()) - 1_420_070_400_000n) << 22n).toString(),
+          member: { permissions: "8" },
+          token: "interaction-token",
+          ...interaction,
+        } as unknown as Discord.APIInteraction;
+        const subscriptions = yield* subscriptionInteractions;
+        const filters = yield* filterInteractions;
+        const callbacks = withInteractionCallbacks(yield* DiscordREST);
+        const dispatch = handlers(
+          subscriptions.concat(filters).definitions,
+          (ix, payload) =>
+            callbacks
+              .createInteractionResponse(ix.id, ix.token, { payload })
+              .pipe(Effect.asVoid),
+        );
+        yield* dispatch[fixtureInteraction.type](fixtureInteraction).pipe(
+          Effect.provideService(Ix.Interaction, fixtureInteraction),
+          Effect.catchTag("DefinitionNotFound", () => Effect.void),
+        );
+      }).pipe(Effect.provide(withDiscord([flycatcher, whistlingSwan]))),
       allowedStates,
     );
 
@@ -501,10 +518,7 @@ describe("Effect subscription operations and Discord interactions", () => {
   });
 
   it("suggests only this channel's active subscriptions for removal", async () => {
-    const subscription = commands.find(
-      (command) => command.name === "subscription",
-    );
-    expect(subscription).toMatchObject({
+    expect(subscriptionDefinition).toMatchObject({
       default_member_permissions: "8",
       options: expect.arrayContaining(
         ["add", "remove"].map((name) =>
