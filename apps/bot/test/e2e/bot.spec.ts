@@ -9,6 +9,9 @@ import {
   ebirdToken,
   originalReplyPath,
   startBot,
+  supportChannelId,
+  supportInvitePath,
+  supportReplyPath,
   token,
 } from "./bot.fixture.ts";
 
@@ -160,6 +163,78 @@ it("exits on a migration failure before contacting Discord or eBird", async () =
     server.close();
     await pool.end();
   }
+});
+
+it.each([
+  [false, "Join Birding \\*Help\\* Desk: <https://discord.gg/fixture-support>"],
+  [true, "Something went wrong running that command."],
+])("defers /support privately and handles invite permission denial (%s)", async (deny, content) => {
+  const bot = await startBot(supportChannelId, deny);
+  expect(bot.registeredCommands()).toContainEqual(
+    expect.objectContaining({ name: "support", type: 1 }),
+  );
+  expect(bot.registeredCommands()).toHaveLength(4);
+  const callback = await bot.command("support", undefined, "0");
+  await vi.waitFor(() => {
+    const supportRequests = bot.received.filter(
+      ({ path }) =>
+        path === callback ||
+        path === supportInvitePath ||
+        path === supportReplyPath,
+    );
+    expect(supportRequests).toEqual([
+      {
+        body: { data: { flags: 64 }, type: 5 },
+        method: "POST",
+        path: callback,
+      },
+      {
+        body: { max_age: 3600, max_uses: 1, unique: true },
+        method: "POST",
+        path: supportInvitePath,
+      },
+      {
+        body: expect.objectContaining({
+          allowed_mentions: { parse: [] },
+          content,
+        }),
+        method: "PATCH",
+        path: supportReplyPath,
+      },
+    ]);
+  });
+});
+
+it.each([
+  undefined,
+  " ",
+  "https://example.com/invite",
+  "18446744073709551616",
+])("does not register /support without a valid channel ID (%s)", async (target) => {
+  const bot = await startBot(target);
+  expect(bot.registeredCommands()).not.toContainEqual(
+    expect.objectContaining({ name: "support" }),
+  );
+});
+
+it("does not create an invite if Discord rejects the private acknowledgment", async () => {
+  const bot = await startBot(supportChannelId, false, {
+    rejectSupportAck: true,
+  });
+  const failedCallback = await bot.command("support", undefined, "0");
+  await vi.waitFor(() => {
+    expect(bot.received.some(({ path }) => path === failedCallback)).toBe(true);
+    const output = bot.output.join("");
+    expect(output).toContain("Failed to process Discord interaction");
+    expect(output).not.toContain("Fixture acknowledgement failed");
+  });
+  expect(bot.received.some(({ path }) => path === supportInvitePath)).toBe(
+    false,
+  );
+  const ping = await bot.command("ping");
+  await vi.waitFor(() => {
+    expect(bot.received.some(({ path }) => path === ping)).toBe(true);
+  });
 });
 
 it("ignores an unmatched component without logging interaction data", async () => {

@@ -20,6 +20,7 @@ import { FilterCommandLive } from "./commands/FilterCommand.ts";
 import { CommandRegistryLive } from "./commands/InteractionResponse.ts";
 import { PingCommandLive } from "./commands/PingCommand.ts";
 import { SubscriptionCommandLive } from "./commands/SubscriptionCommand.ts";
+import { SupportCommandLive } from "./commands/SupportCommand.ts";
 import { DatabaseLive } from "./db/Database.ts";
 import { migrateDatabase } from "./db/migrate.ts";
 import { AlertQueueLive } from "./dispatch/AlertQueue.ts";
@@ -73,6 +74,7 @@ const MainLive = Layer.mergeAll(
   PingCommandLive,
   FilterCommandLive,
   SubscriptionCommandLive,
+  SupportCommandLive,
   FilterReactionsLive,
   HealthHttpLive.pipe(Layer.provide(HealthCheckLive)),
 ).pipe(
