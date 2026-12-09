@@ -1,18 +1,19 @@
 import { Discord, DiscordREST, Ix } from "dfx";
-import { Cause, type Context, Effect, Layer, Option } from "effect";
+import { Cause, Effect, Option } from "effect";
 import {
   InvalidRegionError,
   RegionNotAllowedError,
 } from "../subscriptions/Subscriptions.js";
-import { withCommandTelemetry } from "../Telemetry.js";
 
 const CALLBACK = Discord.InteractionCallbackTypes;
 const MENTIONS = { parse: [] };
 const afterAck = Symbol("afterAck");
 
 type DeferredReply = Discord.CreateInteractionResponseRequest & {
-  [afterAck]?: Effect.Effect<void, never, never>;
+  [afterAck]?: Effect.Effect<void, DeferredReplyError, never>;
 };
+class DeferredReplyError extends Error {}
+
 type MessageUpdate = Discord.IncomingWebhookUpdateRequestPartial;
 
 export const reply = (content: string, ephemeral: boolean) =>
@@ -33,7 +34,6 @@ export const autocompleteReply = (choices: { name: string; value: string }[]) =>
 
 // Keep the normal Ix response, with app-only work to run after Discord acknowledges it.
 export const deferredReply = <E, R>(
-  name: string,
   render: Effect.Effect<MessageUpdate, E, R>,
   update = false,
 ) =>
@@ -60,11 +60,9 @@ export const deferredReply = <E, R>(
           );
         yield* render.pipe(Effect.provide(context), Effect.flatMap(edit));
       }).pipe(
-        withCommandTelemetry(name),
         Effect.catchCause((cause) =>
           Effect.gen(function* () {
             if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt;
-            yield* Effect.logError("Discord command failed", cause);
             const error = Option.getOrUndefined(Cause.findErrorOption(cause));
             const content =
               error instanceof InvalidRegionError ||
@@ -85,14 +83,8 @@ export const deferredReply = <E, R>(
                   },
                 },
               )
-              .pipe(
-                Effect.catch((failure) =>
-                  Effect.logError(
-                    "Failed to send command error reply",
-                    failure,
-                  ),
-                ),
-              );
+              .pipe(Effect.ignore);
+            return yield* Effect.fail(new DeferredReplyError());
           }),
         ),
         Effect.provide(context),
@@ -103,26 +95,16 @@ export const deferredReply = <E, R>(
 
 // dfx expects JSON for callbacks. Request it and run any deferred work only
 // after Discord acknowledges the interaction.
-export const withInteractionCallbacks = (
-  rest: Context.Service.Shape<typeof DiscordREST>,
+export const sendInteractionResponse = (
+  interaction: Discord.APIInteraction,
+  response: DeferredReply,
 ) =>
-  ({
-    ...rest,
-    createInteractionResponse: (id, token, options) =>
-      Effect.gen(function* () {
-        const { [afterAck]: followUp, ...payload } =
-          options.payload as DeferredReply;
-        const result = yield* rest.createInteractionResponse(id, token, {
-          ...options,
-          params: { ...options.params, with_response: true },
-          payload,
-        });
-        if (followUp) yield* followUp;
-        return result;
-      }),
-  }) satisfies Context.Service.Shape<typeof DiscordREST>;
-
-export const InteractionCallbacksLive = Layer.effect(
-  DiscordREST,
-  Effect.map(DiscordREST, withInteractionCallbacks),
-);
+  Effect.gen(function* () {
+    const rest = yield* DiscordREST;
+    const { [afterAck]: followUp, ...payload } = response;
+    yield* rest.createInteractionResponse(interaction.id, interaction.token, {
+      params: { with_response: true },
+      payload,
+    });
+    if (followUp) yield* followUp;
+  });

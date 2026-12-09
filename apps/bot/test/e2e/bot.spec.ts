@@ -212,3 +212,88 @@ it.each([
     expect.objectContaining({ name: "support" }),
   );
 });
+
+it("keeps dispatch responsive while retrying global registration", async () => {
+  const bot = await startBot(supportChannelId, false, {
+    blockRegistration: true,
+  });
+  await vi.waitFor(() => {
+    expect(bot.output.join("")).toContain(
+      "Discord command sync failed; retrying",
+    );
+  });
+  expect(bot.registeredCommands()).toBeUndefined();
+  const callback = await bot.command("ping");
+  await vi.waitFor(() => {
+    expect(bot.received).toContainEqual(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          data: expect.objectContaining({
+            content: expect.stringMatching(/^Pong! Latency:/),
+          }),
+        }),
+        method: "POST",
+        path: callback,
+      }),
+    );
+  });
+  expect(bot.registeredCommands()).toBeUndefined();
+  bot.allowRegistration();
+  await vi.waitFor(
+    () => {
+      expect(bot.registeredCommands()).toContainEqual(
+        expect.objectContaining({ name: "support" }),
+      );
+    },
+    { timeout: 5_000 },
+  );
+  expect(bot.registrationAttempts.length).toBeGreaterThanOrEqual(2);
+  expect(
+    bot.registrationAttempts.every(
+      (attempt) =>
+        JSON.stringify(attempt) === JSON.stringify(bot.registeredCommands()),
+    ),
+  ).toBe(true);
+});
+
+it("does not create an invite if Discord rejects the private acknowledgment", async () => {
+  const bot = await startBot(supportChannelId, false, {
+    rejectSupportAck: true,
+  });
+  const failedCallback = await bot.command("support", undefined, "0");
+  await vi.waitFor(() => {
+    expect(bot.received.some(({ path }) => path === failedCallback)).toBe(true);
+    const output = bot.output.join("");
+    expect(output).toContain("Failed to process Discord interaction");
+    expect(output).not.toContain("Fixture acknowledgement failed");
+  });
+  expect(bot.received.some(({ path }) => path === supportInvitePath)).toBe(
+    false,
+  );
+  const ping = await bot.command("ping");
+  await vi.waitFor(() => {
+    expect(bot.received.some(({ path }) => path === ping)).toBe(true);
+  });
+});
+
+it("ignores an unmatched component without logging interaction data", async () => {
+  const bot = await startBot();
+  const token = "fixture-unmatched-component-token";
+  const component = "fixture-unmatched-component-id";
+  await bot.emit("INTERACTION_CREATE", {
+    application_id: "123456789012345678",
+    channel: { id: channelId, type: 0 },
+    data: { component_type: 2, custom_id: component },
+    id: "234567890123456789",
+    token,
+    type: 3,
+  });
+  const ping = await bot.command("ping");
+  await vi.waitFor(() => {
+    expect(bot.received.some(({ path }) => path === ping)).toBe(true);
+  });
+  expect(bot.received.some(({ path }) => path?.includes(token))).toBe(false);
+  const output = bot.output.join("");
+  expect(output).not.toContain(token);
+  expect(output).not.toContain(component);
+});

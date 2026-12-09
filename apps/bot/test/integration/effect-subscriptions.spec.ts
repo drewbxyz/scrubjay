@@ -1,11 +1,10 @@
 import { EBirdObservation } from "@scrubjay/ebird";
-import { type Discord, DiscordREST, Ix } from "dfx";
-import { handlers } from "dfx/Interactions/handlers";
+import { type Discord, DiscordREST } from "dfx";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Pool } from "pg";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatchCommands } from "../../src/Bot.js";
 import { filterInteractions } from "../../src/commands/FilterCommand.js";
-import { withInteractionCallbacks } from "../../src/commands/InteractionResponse.js";
 import {
   subscriptionDefinition,
   subscriptionInteractions,
@@ -157,17 +156,8 @@ describe("Effect subscription operations and Discord interactions", () => {
         } as unknown as Discord.APIInteraction;
         const subscriptions = yield* subscriptionInteractions;
         const filters = yield* filterInteractions;
-        const callbacks = withInteractionCallbacks(yield* DiscordREST);
-        const dispatch = handlers(
-          subscriptions.concat(filters).definitions,
-          (ix, payload) =>
-            callbacks
-              .createInteractionResponse(ix.id, ix.token, { payload })
-              .pipe(Effect.asVoid),
-        );
-        yield* dispatch[fixtureInteraction.type](fixtureInteraction).pipe(
-          Effect.provideService(Ix.Interaction, fixtureInteraction),
-          Effect.catchTag("DefinitionNotFound", () => Effect.void),
+        yield* dispatchCommands(subscriptions.concat(filters))(
+          fixtureInteraction,
         );
       }).pipe(Effect.provide(withDiscord([flycatcher, whistlingSwan]))),
       allowedStates,

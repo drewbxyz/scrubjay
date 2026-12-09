@@ -1,6 +1,5 @@
 import { Discord, Ix } from "dfx";
 import { Clock, Effect } from "effect";
-import { withCommandTelemetry } from "../Telemetry.js";
 import { reply } from "./InteractionResponse.js";
 
 const DISCORD_EPOCH = 1_420_070_400_000;
@@ -22,6 +21,6 @@ export const pingInteractions = Ix.builder.add(
           : `Pong! Latency: ${latency}ms`,
         false,
       );
-    }).pipe(withCommandTelemetry("ping")),
+    }),
   ),
 );

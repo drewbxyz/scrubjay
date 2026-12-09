@@ -39,7 +39,7 @@ export const supportInteractions = Effect.gen(function* () {
         type: Discord.ApplicationCommandType.CHAT,
       },
       Effect.provideService(
-        deferredReply("support", createSupportInvite(channelId)),
+        deferredReply(createSupportInvite(channelId)),
         DiscordREST,
         rest,
       ),

@@ -22,7 +22,11 @@ export const supportChannelId = "456789012345678901";
 export const supportInvitePath = `/api/v10/channels/${supportChannelId}/invites`;
 export const supportReplyPath = `/api/v10/webhooks/${applicationId}/support/messages/@original`;
 
-export async function startBot(supportTarget?: string, denyInvite = false) {
+export async function startBot(
+  supportTarget?: string,
+  denyInvite = false,
+  options?: { blockRegistration?: boolean; rejectSupportAck?: boolean },
+) {
   const registrationPath = `/api/v10/applications/${applicationId}/commands`;
   const { db, pool } = await createTestDb({ migrated: false });
   const received: { method?: string; path?: string; body: unknown }[] = [];
@@ -31,6 +35,9 @@ export async function startBot(supportTarget?: string, denyInvite = false) {
   let gatewayUrl = "";
   let identify: unknown;
   let sequence = 0;
+  let registrationBlocked = options?.blockRegistration ?? false;
+  let registered: unknown;
+  const registrationAttempts: unknown[] = [];
   const dispatch = (socket: WebSocket, type: string, data: unknown) =>
     socket.send(JSON.stringify({ d: data, op: 0, s: ++sequence, t: type }));
 
@@ -99,6 +106,18 @@ export async function startBot(supportTarget?: string, denyInvite = false) {
           reply = { id: applicationId };
           break;
         case `PUT ${registrationPath}`:
+          registrationAttempts.push(body);
+          if (registrationBlocked) {
+            response.writeHead(403, { "Content-Type": "application/json" });
+            response.end(
+              JSON.stringify({
+                code: 50013,
+                message: "Registration temporarily blocked in fixture",
+              }),
+            );
+            return;
+          }
+          registered = body;
           reply = [];
           break;
         case `GET /api/v10/channels/${channelId}/messages/fixture-message`:
@@ -116,6 +135,19 @@ export async function startBot(supportTarget?: string, denyInvite = false) {
       }
     }
     if (path?.startsWith("/api/v10/interactions/") && method === "POST") {
+      if (
+        options?.rejectSupportAck &&
+        path.endsWith("/support/callback?with_response=true")
+      ) {
+        response.writeHead(403, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({
+            code: 50013,
+            message: "Fixture acknowledgement failed",
+          }),
+        );
+        return;
+      }
       reply = {};
     }
     if (
@@ -250,12 +282,10 @@ export async function startBot(supportTarget?: string, denyInvite = false) {
     });
     return `/api/v10/interactions/${id}/${name}/callback?with_response=true`;
   };
-  const registeredCommands = () =>
-    received.find(
-      ({ method, path }) => method === "PUT" && path === registrationPath,
-    )?.body;
-
   const bot = {
+    allowRegistration: () => {
+      registrationBlocked = false;
+    },
     child,
     closed,
     command,
@@ -267,17 +297,18 @@ export async function startBot(supportTarget?: string, denyInvite = false) {
     output,
     pool,
     received,
-    registeredCommands,
+    registeredCommands: () => registered,
+    registrationAttempts,
   };
   await vi.waitFor(
     async () => {
       const response = await fetch(healthUrl);
       expect(response.status, output.join("\n")).toBe(200);
       await response.arrayBuffer();
-      expect(registeredCommands(), output.join("\n")).toBeDefined();
+      if (!options?.blockRegistration)
+        expect(bot.registeredCommands(), output.join("\n")).toBeDefined();
     },
-    // dfx debounces registration for five seconds.
-    { timeout: 12_000 },
+    { timeout: 5_000 },
   );
   return bot;
 }

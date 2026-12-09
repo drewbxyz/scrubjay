@@ -95,7 +95,6 @@ const handleCommand = Effect.gen(function* () {
   if (!hasAdministrator(interaction) || !channelId)
     return permissionDenied("filters");
   return yield* deferredReply(
-    `filter ${options.action}`,
     filterResponse(
       channelId,
       options.action,
@@ -158,7 +157,6 @@ const handleComponent = Effect.gen(function* () {
   const requested = Number(FILTER_PAGE.exec(interaction.data.custom_id)?.[1]);
   const page = Number.isSafeInteger(requested) ? requested : 0;
   return yield* deferredReply(
-    "onFilterListNav",
     Effect.map(channelFilters(interaction.channel.id), (filters) =>
       filterListView(filters, page),
     ),

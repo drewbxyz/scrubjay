@@ -54,7 +54,6 @@ const handleCommand = Effect.gen(function* () {
   const { action, input } = options;
 
   return yield* deferredReply(
-    `subscription ${action}`,
     Effect.gen(function* () {
       if (action === "list")
         return subscriptionListView(yield* subscriptionPage(channelId, 0));
@@ -128,7 +127,6 @@ const handleComponent = Effect.gen(function* () {
   const requested = Number(match?.[2]);
   const page = Number.isSafeInteger(requested) ? requested : 0;
   return yield* deferredReply(
-    operation === "nav" ? "onSubscriptionListNav" : "onSubscriptionListRemove",
     Effect.gen(function* () {
       if (
         data.component_type === COMPONENT.STRING_SELECT &&
