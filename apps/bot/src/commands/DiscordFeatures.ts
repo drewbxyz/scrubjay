@@ -3,20 +3,16 @@ import { DiscordREST } from "dfx";
 import { DiscordGateway } from "dfx/gateway";
 import { Cause, Config, Effect, Layer, Option, Schema } from "effect";
 import { handleFilterReaction } from "../filters/FilterReactions.js";
-import { makeDiscordCommands, supportCommand } from "./DiscordCommands.js";
+import { makeInteractionHandler } from "./DiscordInteractions.js";
+import { filterInteractions } from "./FilterCommand.js";
+import { pingInteractions } from "./PingCommand.js";
+import { subscriptionInteractions } from "./SubscriptionCommand.js";
+import { supportInteractions } from "./SupportCommand.js";
 
 const thresholdConfig = Config.schema(
   Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   "FILTER_REACTION_THRESHOLD",
 ).pipe(Config.withDefault(3));
-
-const supportChannelConfig = Config.String("DISCORD_SUPPORT_CHANNEL_ID").pipe(
-  Config.withDefault(""),
-  Config.map((value) => {
-    const id = value.trim();
-    return /^[1-9]\d{16,19}$/.test(id) ? id : undefined;
-  }),
-);
 
 const safely = (message: string) =>
   Effect.catchCause((cause) =>
@@ -31,9 +27,12 @@ export const DiscordFeaturesLive = Layer.effectDiscard(
     const developmentGuild = yield* Config.option(
       Config.String("DEVELOPMENT_GUILD_ID"),
     );
-    const supportChannelId = yield* supportChannelConfig;
-    const { commands, handleInteraction } = makeDiscordCommands(
-      supportChannelId ? [supportCommand(supportChannelId)] : [],
+    const support = yield* supportInteractions;
+    const { commands, handleInteraction } = makeInteractionHandler(
+      pingInteractions
+        .concat(subscriptionInteractions)
+        .concat(filterInteractions)
+        .concat(support),
     );
     const gateway = yield* DiscordGateway;
     const rest = yield* DiscordREST;
@@ -57,7 +56,8 @@ export const DiscordFeaturesLive = Layer.effectDiscard(
       { startImmediately: true },
     );
 
-    // A development deployment registers only to its configured guild.
+    // Keep explicit registration: dfx’s automatic sync writes globally and
+    // fans guild definitions out to every joined guild, not just the dev guild.
     const guildId = Option.getOrUndefined(developmentGuild);
     if (guildId) {
       yield* rest.bulkSetGuildApplicationCommands(

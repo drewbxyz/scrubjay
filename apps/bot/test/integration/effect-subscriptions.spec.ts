@@ -3,7 +3,9 @@ import { type Discord, DiscordREST } from "dfx";
 import { Context, Effect, Layer, Schema } from "effect";
 import type { Pool } from "pg";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeDiscordCommands } from "../../src/commands/DiscordCommands.js";
+import { makeInteractionHandler } from "../../src/commands/DiscordInteractions.js";
+import { filterInteractions } from "../../src/commands/FilterCommand.js";
+import { subscriptionInteractions } from "../../src/commands/SubscriptionCommand.js";
 import { Database, DatabaseLive } from "../../src/db/Database.js";
 import { AlertQueue, AlertQueueLive } from "../../src/dispatch/AlertQueue.js";
 import { handleFilterReaction } from "../../src/filters/FilterReactions.js";
@@ -45,7 +47,9 @@ const whistlingSwan = {
   speciesCode: "tunswa1",
 };
 
-const { commands, handleInteraction } = makeDiscordCommands();
+const { commands, handleInteraction } = makeInteractionHandler(
+  subscriptionInteractions.concat(filterInteractions),
+);
 
 describe("Effect subscription operations and Discord interactions", () => {
   let db: TestDb;
