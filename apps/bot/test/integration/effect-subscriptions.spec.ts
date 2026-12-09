@@ -4,7 +4,7 @@ import { Context, Effect, Layer, Schema } from "effect";
 import type { Pool } from "pg";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  commands,
+  applicationCommands,
   handleInteraction,
 } from "../../src/commands/DiscordCommands.js";
 import { Database, DatabaseLive } from "../../src/db/Database.js";
@@ -501,7 +501,7 @@ describe("Effect subscription operations and Discord interactions", () => {
   });
 
   it("suggests only this channel's active subscriptions for removal", async () => {
-    const subscription = commands.find(
+    const subscription = applicationCommands(undefined).find(
       (command) => command.name === "subscription",
     );
     expect(subscription).toMatchObject({

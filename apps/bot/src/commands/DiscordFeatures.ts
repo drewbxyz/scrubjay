@@ -3,12 +3,20 @@ import { DiscordREST } from "dfx";
 import { DiscordGateway } from "dfx/gateway";
 import { Cause, Config, Effect, Layer, Option, Schema } from "effect";
 import { handleFilterReaction } from "../filters/FilterReactions.js";
-import { commands, handleInteraction } from "./DiscordCommands.js";
+import { applicationCommands, handleInteraction } from "./DiscordCommands.js";
 
 const thresholdConfig = Config.schema(
   Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   "FILTER_REACTION_THRESHOLD",
 ).pipe(Config.withDefault(3));
+
+const supportChannelConfig = Config.String("DISCORD_SUPPORT_CHANNEL_ID").pipe(
+  Config.withDefault(""),
+  Config.map((value) => {
+    const id = value.trim();
+    return /^[1-9]\d{16,19}$/.test(id) ? id : undefined;
+  }),
+);
 
 const safely = (message: string) =>
   Effect.catchCause((cause) =>
@@ -23,12 +31,14 @@ export const DiscordFeaturesLive = Layer.effectDiscard(
     const developmentGuild = yield* Config.option(
       Config.String("DEVELOPMENT_GUILD_ID"),
     );
+    const supportChannelId = yield* supportChannelConfig;
+    const commands = applicationCommands(supportChannelId);
     const gateway = yield* DiscordGateway;
     const rest = yield* DiscordREST;
     const application = yield* DiscordApplication;
     yield* Effect.forkScoped(
       gateway.handleDispatch("INTERACTION_CREATE", (event) =>
-        Effect.suspend(() => handleInteraction(event)).pipe(
+        Effect.suspend(() => handleInteraction(event, supportChannelId)).pipe(
           safely("Failed to process Discord interaction"),
         ),
       ),

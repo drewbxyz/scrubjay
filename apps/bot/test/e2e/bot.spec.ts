@@ -9,6 +9,9 @@ import {
   ebirdToken,
   originalReplyPath,
   startBot,
+  supportChannelId,
+  supportInvitePath,
+  supportReplyPath,
   token,
 } from "./bot.fixture.ts";
 
@@ -38,6 +41,9 @@ it("upgrades the Nest database, serves health, registers commands, and shuts dow
 
   expect(bot.registeredCommands()).toEqual(
     expect.arrayContaining([expect.objectContaining({ name: "subscription" })]),
+  );
+  expect(bot.registeredCommands()).not.toContainEqual(
+    expect.objectContaining({ name: "support" }),
   );
   expect(bot.identify(), output.join("\n")).toMatchObject({
     intents: 1537,
@@ -155,4 +161,75 @@ it("exits on a migration failure before contacting Discord or eBird", async () =
     server.close();
     await pool.end();
   }
+});
+
+it.each([
+  [
+    false,
+    "Join the ScrubJay support server: <https://discord.gg/fixture-support>",
+  ],
+  [true, "Something went wrong running that command."],
+])("defers /support privately and handles invite permission denial (%s)", async (deny, content) => {
+  // Exercise a configured bot on both registration routes.
+  const bot = await startBot(supportChannelId, deny, deny);
+  expect(bot.registeredCommands()).toContainEqual(
+    expect.objectContaining({ name: "support", type: 1 }),
+  );
+  const callback = await bot.command("support", undefined, "0");
+  await vi.waitFor(() => {
+    const supportRequests = bot.received.filter(
+      ({ path }) =>
+        path === callback ||
+        path === supportInvitePath ||
+        path === supportReplyPath,
+    );
+    expect(supportRequests).toEqual([
+      {
+        body: { data: { flags: 64 }, type: 5 },
+        method: "POST",
+        path: callback,
+      },
+      {
+        body: { max_age: 3600, max_uses: 1, unique: true },
+        method: "POST",
+        path: supportInvitePath,
+      },
+      {
+        body: expect.objectContaining({
+          allowed_mentions: { parse: [] },
+          content,
+        }),
+        method: "PATCH",
+        path: supportReplyPath,
+      },
+    ]);
+  });
+});
+
+it.each([
+  undefined,
+  "https://example.com/invite",
+])("replies privately without creating an invite for invalid configuration (%s)", async (target) => {
+  const bot = await startBot(target, false, true);
+  expect(bot.registeredCommands()).not.toContainEqual(
+    expect.objectContaining({ name: "support" }),
+  );
+  const callback = await bot.command("support", undefined, "0");
+  await vi.waitFor(() => {
+    expect(bot.received).toContainEqual({
+      body: {
+        data: {
+          allowed_mentions: { parse: [] },
+          content: "The ScrubJay support server hasn’t been configured yet.",
+          flags: 64,
+        },
+        type: 4,
+      },
+      method: "POST",
+      path: callback,
+    });
+  });
+  expect(bot.received.some(({ path }) => path === supportInvitePath)).toBe(
+    false,
+  );
 });

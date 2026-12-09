@@ -18,7 +18,18 @@ const guildId = "345678901234567890";
 export const token = "fixture-discord-token";
 export const ebirdToken = "fixture-ebird-token";
 
-export async function startBot() {
+export const supportChannelId = "456789012345678901";
+export const supportInvitePath = `/api/v10/channels/${supportChannelId}/invites`;
+export const supportReplyPath = `/api/v10/webhooks/${applicationId}/support/messages/@original`;
+
+export async function startBot(
+  supportTarget?: string,
+  denyInvite = false,
+  globalCommands = false,
+) {
+  const registrationPath = globalCommands
+    ? `/api/v10/applications/${applicationId}/commands`
+    : `/api/v10/applications/${applicationId}/guilds/${guildId}/commands`;
   const { db, pool } = await createTestDb({ migrated: false });
   const received: { method?: string; path?: string; body: unknown }[] = [];
   const unexpected: string[] = [];
@@ -64,6 +75,16 @@ export async function startBot() {
       ];
     } else if (request.headers.authorization === `Bot ${token}`) {
       switch (`${method} ${path}`) {
+        case `POST ${supportInvitePath}`:
+          if (denyInvite) {
+            response.writeHead(403, { "Content-Type": "application/json" });
+            response.end(
+              JSON.stringify({ code: 50013, message: "Missing Permissions" }),
+            );
+            return;
+          }
+          reply = { code: "fixture-support" };
+          break;
         case "GET /api/v10/gateway/bot":
           reply = {
             session_start_limit: {
@@ -79,7 +100,7 @@ export async function startBot() {
         case "GET /api/v10/applications/@me":
           reply = { id: applicationId };
           break;
-        case `PUT /api/v10/applications/${applicationId}/guilds/${guildId}/commands`:
+        case `PUT ${registrationPath}`:
           reply = [];
           break;
         case `GET /api/v10/channels/${channelId}/messages/fixture-message`:
@@ -99,7 +120,11 @@ export async function startBot() {
     if (path?.startsWith("/api/v10/interactions/") && method === "POST") {
       reply = {};
     }
-    if (method === "PATCH" && path === originalReplyPath) reply = {};
+    if (
+      method === "PATCH" &&
+      (path === originalReplyPath || path === supportReplyPath)
+    )
+      reply = {};
     if (reply === undefined) {
       unexpected.push(`${method} ${path}`);
       response.writeHead(404, { "Content-Type": "application/json" });
@@ -184,7 +209,7 @@ export async function startBot() {
       cwd: new URL(".", import.meta.url),
       env: {
         DATABASE_URL: pool.options.connectionString,
-        DEVELOPMENT_GUILD_ID: guildId,
+        ...(globalCommands ? {} : { DEVELOPMENT_GUILD_ID: guildId }),
         DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
         DISCORD_BOT_TOKEN: token,
         DISCORD_GATEWAY_URL: gatewayUrl,
@@ -196,6 +221,9 @@ export async function startBot() {
         OTEL_METRICS_EXPORTER: "none",
         OTEL_TRACES_EXPORTER: "none",
         PORT: String(healthPort),
+        ...(supportTarget === undefined
+          ? {}
+          : { DISCORD_SUPPORT_CHANNEL_ID: supportTarget }),
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -210,6 +238,7 @@ export async function startBot() {
   const command = async (
     name: string,
     options?: { name: string; type: number }[],
+    permissions = "8",
   ) => {
     const id = ((BigInt(Date.now()) - 1_420_070_400_000n) << 22n).toString();
     await emit("INTERACTION_CREATE", {
@@ -218,7 +247,7 @@ export async function startBot() {
       data: { name, options, type: 1 },
       guild_id: guildId,
       id,
-      member: { permissions: "8" },
+      member: { permissions },
       token: name,
       type: 2,
     });
@@ -226,10 +255,7 @@ export async function startBot() {
   };
   const registeredCommands = () =>
     received.find(
-      ({ method, path }) =>
-        method === "PUT" &&
-        path ===
-          `/api/v10/applications/${applicationId}/guilds/${guildId}/commands`,
+      ({ method, path }) => method === "PUT" && path === registrationPath,
     )?.body;
 
   const bot = {
