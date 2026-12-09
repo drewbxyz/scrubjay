@@ -1,5 +1,17 @@
 # bot
 
+## 0.5.0
+
+### Minor Changes
+
+- 2b1fea3: Add a /support command that replies privately with a new single-use Discord invite that expires after one hour. Configure the destination with `DISCORD_SUPPORT_CHANNEL_ID`.
+
+### Patch Changes
+
+- b96096b: Compose Discord commands as feature-local Effect layers and register them globally for the configured application. Local development now uses a separate Discord application.
+- cdfb65a: Add a Get directions link to eBird alerts for public locations.
+- 4786c81: Recover pending eBird alerts after short restarts. Channels with more than five recoverable alerts skip the startup batch, and regions with stale or unknown poll history resume alerts after establishing a fresh baseline.
+
 ## 0.4.3
 
 ### Patch Changes
