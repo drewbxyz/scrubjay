@@ -19,13 +19,23 @@ import { withCommandTelemetry } from "../Telemetry.js";
 const CALLBACK = Discord.InteractionCallbackTypes;
 const MENTIONS = { parse: [] };
 const afterAck = Symbol("afterAck");
+const operationName = Symbol("operationName");
 
-type DeferredReply = Discord.CreateInteractionResponseRequest & {
+type CommandResponse = Discord.CreateInteractionResponseRequest & {
+  [operationName]?: string;
   [afterAck]?: Effect.Effect<void, DeferredReplyError, never>;
 };
 class DeferredReplyError extends Error {}
 
 type MessageUpdate = Discord.IncomingWebhookUpdateRequestPartial;
+
+export const nameOperation = (
+  name: string,
+  response: CommandResponse,
+): CommandResponse => ({
+  ...response,
+  [operationName]: name,
+});
 
 export const reply = (content: string, ephemeral: boolean) =>
   Ix.response({
@@ -57,7 +67,7 @@ export const deferredReply = <E, R>(
           data: { flags: Discord.MessageFlags.Ephemeral },
           type: CALLBACK.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE,
         };
-    const response: DeferredReply = {
+    const response: CommandResponse = {
       ...payload,
       [afterAck]: Effect.gen(function* () {
         const rest = yield* DiscordREST;
@@ -121,16 +131,18 @@ export const withInteractionCallbacks = (
       Effect.gen(function* () {
         const interaction = yield* Effect.serviceOption(Ix.Interaction);
         const event = Option.getOrUndefined(interaction);
+        const {
+          [afterAck]: followUp,
+          [operationName]: operation,
+          ...payload
+        } = options.payload as CommandResponse;
         const command =
-          event?.type === Discord.InteractionTypes.APPLICATION_COMMAND ||
-          event?.type ===
-            Discord.InteractionTypes.APPLICATION_COMMAND_AUTOCOMPLETE
+          operation ??
+          (event?.type === Discord.InteractionTypes.APPLICATION_COMMAND
             ? event.data.name
-            : "component";
-        const { [afterAck]: followUp, ...payload } =
-          options.payload as DeferredReply;
+            : undefined);
         let outcome: Exit.Exit<AwaitedCallback, CallbackError> | undefined;
-        yield* rest
+        const acknowledge = rest
           .createInteractionResponse(id, token, {
             ...options,
             params: { ...options.params, with_response: true },
@@ -144,9 +156,12 @@ export const withInteractionCallbacks = (
                 return Effect.fail(new DeferredReplyError());
               return followUp ?? Effect.void;
             }),
-            withCommandTelemetry(command),
-            Effect.ignore,
           );
+        yield* (
+          command
+            ? acknowledge.pipe(withCommandTelemetry(command))
+            : acknowledge
+        ).pipe(Effect.ignore);
         if (!outcome) return yield* Effect.interrupt;
         if (Exit.isFailure(outcome))
           return yield* Effect.failCause(outcome.cause);

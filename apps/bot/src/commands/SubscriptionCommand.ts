@@ -18,6 +18,7 @@ import {
 import {
   autocompleteReply,
   deferredReply,
+  nameOperation,
   registerInteractions,
 } from "./InteractionResponse.js";
 import {
@@ -52,12 +53,13 @@ const handleCommand = Effect.gen(function* () {
     return yield* new UnsupportedInteraction();
   const options = managementOptions(interaction.data, "region");
   if (!options) return yield* new UnsupportedInteraction();
+  const { action, input } = options;
+  const name = `subscription ${action}`;
   const channelId = interaction.channel?.id;
   if (!hasAdministrator(interaction) || !channelId)
-    return permissionDenied("subscriptions");
-  const { action, input } = options;
+    return nameOperation(name, permissionDenied("subscriptions"));
 
-  return yield* deferredReply(
+  const response = yield* deferredReply(
     Effect.gen(function* () {
       if (action === "list")
         return subscriptionListView(yield* subscriptionPage(channelId, 0));
@@ -85,6 +87,7 @@ const handleCommand = Effect.gen(function* () {
       };
     }),
   );
+  return nameOperation(name, response);
 });
 
 const handleAutocomplete = Effect.gen(function* () {
@@ -126,11 +129,14 @@ const handleComponent = Effect.gen(function* () {
     (operation !== "remove" || data.component_type !== COMPONENT.STRING_SELECT)
   )
     return yield* new UnsupportedInteraction();
-  if (!hasAdministrator(interaction)) return permissionDenied("subscriptions");
+  const name =
+    operation === "nav" ? "onSubscriptionListNav" : "onSubscriptionListRemove";
+  if (!hasAdministrator(interaction))
+    return nameOperation(name, permissionDenied("subscriptions"));
 
   const requested = Number(match?.[2]);
   const page = Number.isSafeInteger(requested) ? requested : 0;
-  return yield* deferredReply(
+  const response = yield* deferredReply(
     Effect.gen(function* () {
       if (
         data.component_type === COMPONENT.STRING_SELECT &&
@@ -143,6 +149,7 @@ const handleComponent = Effect.gen(function* () {
     }),
     true,
   );
+  return nameOperation(name, response);
 });
 
 export const subscriptionInteractions = Effect.gen(function* () {

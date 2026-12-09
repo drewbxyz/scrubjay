@@ -1,7 +1,7 @@
 import { EBirdObservation } from "@scrubjay/ebird";
 import { type Discord, DiscordREST, Ix } from "dfx";
 import { handlers } from "dfx/Interactions/handlers";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, Metric, Schema } from "effect";
 import type { Pool } from "pg";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { filterInteractions } from "../../src/commands/FilterCommand.js";
@@ -246,6 +246,27 @@ describe("Effect subscription operations and Discord interactions", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await truncateAll(db);
+  });
+
+  it("records latency by command operation and leaves autocomplete out of those metrics", async () => {
+    const durations = async () =>
+      (await Effect.runPromise(Metric.snapshot)).filter(
+        (metric) => metric.id === "scrubjay.command.duration",
+      );
+    await slash("subscription", "add", "US-CA");
+    await component("subscription/list/nav/0");
+    const before = await durations();
+    expect(before).toEqual(
+      expect.arrayContaining(
+        ["subscription add", "onSubscriptionListNav"].map((command) =>
+          expect.objectContaining({
+            attributes: expect.objectContaining({ command }),
+          }),
+        ),
+      ),
+    );
+    await slash("subscription", "add", "California", true);
+    expect(await durations()).toEqual(before);
   });
 
   it("atomically suppresses only in-scope recent, unfiltered and undelivered rows", async () => {

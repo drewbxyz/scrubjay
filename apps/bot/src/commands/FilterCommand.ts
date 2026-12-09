@@ -17,6 +17,7 @@ import { Taxonomy } from "../filters/Taxonomy.js";
 import {
   autocompleteReply,
   deferredReply,
+  nameOperation,
   registerInteractions,
 } from "./InteractionResponse.js";
 import {
@@ -95,16 +96,18 @@ const handleCommand = Effect.gen(function* () {
     return yield* new UnsupportedInteraction();
   const options = managementOptions(interaction.data, "species");
   if (!options) return yield* new UnsupportedInteraction();
+  const name = `filter ${options.action}`;
   const channelId = interaction.channel?.id;
   if (!hasAdministrator(interaction) || !channelId)
-    return permissionDenied("filters");
-  return yield* deferredReply(
+    return nameOperation(name, permissionDenied("filters"));
+  const response = yield* deferredReply(
     filterResponse(
       channelId,
       options.action,
       options.input?.value.trim() ?? "",
     ),
   );
+  return nameOperation(name, response);
 });
 
 const handleAutocomplete = Effect.gen(function* () {
@@ -157,15 +160,18 @@ const handleComponent = Effect.gen(function* () {
     interaction.data.component_type !== Discord.MessageComponentTypes.BUTTON
   )
     return yield* new UnsupportedInteraction();
-  if (!hasAdministrator(interaction)) return permissionDenied("filters");
+  const name = "onFilterListNav";
+  if (!hasAdministrator(interaction))
+    return nameOperation(name, permissionDenied("filters"));
   const requested = Number(FILTER_PAGE.exec(interaction.data.custom_id)?.[1]);
   const page = Number.isSafeInteger(requested) ? requested : 0;
-  return yield* deferredReply(
+  const response = yield* deferredReply(
     Effect.map(channelFilters(interaction.channel.id), (filters) =>
       filterListView(filters, page),
     ),
     true,
   );
+  return nameOperation(name, response);
 });
 
 export const filterInteractions = Effect.gen(function* () {

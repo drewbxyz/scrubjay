@@ -40,9 +40,10 @@ App-owned (non-OTel) knob: `LOG_LEVEL` — minimum log level (`info` default).
 enabled, each line gains `trace_id`/`span_id` when inside a span, and log
 records are also exported over OTLP.
 
-**Traces** — root spans for every Discord interaction (named by command,
-e.g. `subscription add`) and every cron run (`job dispatch`, `job ingest`,
-`job retention`), with nested spans for database queries and eBird requests. `/health`
+**Traces** — dfx opens a `dfx.Interaction` span for Discord interactions. Command
+work runs in a child span named for the operation, such as `subscription add`.
+Cron runs (`job dispatch`, `job ingest`, `job retention`) have their own spans,
+with nested spans for database queries and eBird requests. `/health`
 requests are not traced.
 
 **Metrics** — pushed every `OTEL_METRIC_EXPORT_INTERVAL`:
