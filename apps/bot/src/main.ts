@@ -5,6 +5,7 @@ import {
   NodeRuntime,
 } from "@effect/platform-node";
 import { DiscordGatewayLayer } from "@scrubjay/discord/DiscordGateway";
+import { EBirdClient } from "@scrubjay/ebird/EBirdClient";
 import * as Otel from "@scrubjay/shared/Otel";
 import {
   Config,
@@ -15,9 +16,20 @@ import {
   References,
   Struct,
 } from "effect";
-import { BotLive } from "./Bot.ts";
+import { FilterCommandLive } from "./commands/FilterCommand.ts";
+import { CommandRegistryLive } from "./commands/InteractionResponse.ts";
+import { PingCommandLive } from "./commands/PingCommand.ts";
+import { SubscriptionCommandLive } from "./commands/SubscriptionCommand.ts";
 import { DatabaseLive } from "./db/Database.ts";
 import { migrateDatabase } from "./db/migrate.ts";
+import { AlertQueueLive } from "./dispatch/AlertQueue.ts";
+import { AlertSenderLive } from "./dispatch/AlertSender.ts";
+import { FilterReactionsLive } from "./filters/FilterReactions.ts";
+import { TaxonomyLive } from "./filters/Taxonomy.ts";
+import { HealthCheckLive } from "./health/HealthCheck.ts";
+import { HealthHttpLive } from "./health/HealthHttp.ts";
+import { HealthStateLive } from "./health/HealthState.ts";
+import { WorkersLive } from "./Workers.ts";
 
 const levels = {
   debug: "Debug",
@@ -57,7 +69,16 @@ const DotEnvLive = ConfigProvider.layerAdd(
   ),
 ).pipe(Layer.provide(NodeFileSystem.layer));
 
-const MainLive = BotLive.pipe(
+const MainLive = Layer.mergeAll(
+  PingCommandLive,
+  FilterCommandLive,
+  SubscriptionCommandLive,
+  FilterReactionsLive,
+  HealthHttpLive.pipe(Layer.provide(HealthCheckLive)),
+).pipe(
+  Layer.provide([CommandRegistryLive, TaxonomyLive]),
+  Layer.provide(WorkersLive.pipe(Layer.provide(AlertSenderLive))),
+  Layer.provide([AlertQueueLive, HealthStateLive, EBirdClient.layer]),
   Layer.provide([DiscordGatewayLayer, ServerLive]),
   Layer.provide(Layer.effectDiscard(migrateDatabase)),
   Layer.provide(DatabaseLive),

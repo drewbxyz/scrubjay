@@ -37,8 +37,13 @@ it("upgrades the Nest database, serves health, registers commands, and shuts dow
   );
 
   expect(bot.registeredCommands()).toEqual(
-    expect.arrayContaining([expect.objectContaining({ name: "subscription" })]),
+    expect.arrayContaining(
+      ["ping", "subscription", "filter"].map((name) =>
+        expect.objectContaining({ name }),
+      ),
+    ),
   );
+  expect(bot.registeredCommands()).toHaveLength(3);
   expect(bot.identify(), output.join("\n")).toMatchObject({
     intents: 1537,
     token,
@@ -155,4 +160,26 @@ it("exits on a migration failure before contacting Discord or eBird", async () =
     server.close();
     await pool.end();
   }
+});
+
+it("ignores an unmatched component without logging interaction data", async () => {
+  const bot = await startBot();
+  const token = "fixture-unmatched-component-token";
+  const component = "fixture-unmatched-component-id";
+  await bot.emit("INTERACTION_CREATE", {
+    application_id: "123456789012345678",
+    channel: { id: channelId, type: 0 },
+    data: { component_type: 2, custom_id: component },
+    id: "234567890123456789",
+    token,
+    type: 3,
+  });
+  const ping = await bot.command("ping");
+  await vi.waitFor(() => {
+    expect(bot.received.some(({ path }) => path === ping)).toBe(true);
+  });
+  expect(bot.received.some(({ path }) => path?.includes(token))).toBe(false);
+  const output = bot.output.join("");
+  expect(output).not.toContain(token);
+  expect(output).not.toContain(component);
 });

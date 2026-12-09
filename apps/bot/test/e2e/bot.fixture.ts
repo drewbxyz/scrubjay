@@ -19,6 +19,7 @@ export const token = "fixture-discord-token";
 export const ebirdToken = "fixture-ebird-token";
 
 export async function startBot() {
+  const registrationPath = `/api/v10/applications/${applicationId}/commands`;
   const { db, pool } = await createTestDb({ migrated: false });
   const received: { method?: string; path?: string; body: unknown }[] = [];
   const unexpected: string[] = [];
@@ -26,6 +27,7 @@ export async function startBot() {
   let gatewayUrl = "";
   let identify: unknown;
   let sequence = 0;
+  let registered: unknown;
   const dispatch = (socket: WebSocket, type: string, data: unknown) =>
     socket.send(JSON.stringify({ d: data, op: 0, s: ++sequence, t: type }));
 
@@ -79,7 +81,8 @@ export async function startBot() {
         case "GET /api/v10/applications/@me":
           reply = { id: applicationId };
           break;
-        case `PUT /api/v10/applications/${applicationId}/guilds/${guildId}/commands`:
+        case `PUT ${registrationPath}`:
+          registered = body;
           reply = [];
           break;
         case `GET /api/v10/channels/${channelId}/messages/fixture-message`:
@@ -184,7 +187,6 @@ export async function startBot() {
       cwd: new URL(".", import.meta.url),
       env: {
         DATABASE_URL: pool.options.connectionString,
-        DEVELOPMENT_GUILD_ID: guildId,
         DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
         DISCORD_BOT_TOKEN: token,
         DISCORD_GATEWAY_URL: gatewayUrl,
@@ -224,14 +226,6 @@ export async function startBot() {
     });
     return `/api/v10/interactions/${id}/${name}/callback?with_response=true`;
   };
-  const registeredCommands = () =>
-    received.find(
-      ({ method, path }) =>
-        method === "PUT" &&
-        path ===
-          `/api/v10/applications/${applicationId}/guilds/${guildId}/commands`,
-    )?.body;
-
   const bot = {
     child,
     closed,
@@ -244,16 +238,17 @@ export async function startBot() {
     output,
     pool,
     received,
-    registeredCommands,
+    registeredCommands: () => registered,
   };
   await vi.waitFor(
     async () => {
       const response = await fetch(healthUrl);
       expect(response.status, output.join("\n")).toBe(200);
       await response.arrayBuffer();
-      expect(registeredCommands()).toBeDefined();
+      expect(bot.registeredCommands(), output.join("\n")).toBeDefined();
     },
-    { timeout: 5_000 },
+    // The dfx registry debounces registration for five seconds.
+    { timeout: 12_000 },
   );
   return bot;
 }

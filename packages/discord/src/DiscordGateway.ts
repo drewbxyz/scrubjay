@@ -1,6 +1,6 @@
 import { NodeHttpClient, NodeSocket } from "@effect/platform-node";
 import { DiscordREST } from "dfx";
-import { DiscordIxLive, DispatchHook } from "dfx/gateway";
+import { DiscordLive, DispatchHook } from "dfx/gateway";
 import { Config, Context, Effect, Layer, Metric } from "effect";
 import { Socket } from "effect/socket";
 import { DiscordConfigLayer } from "./DiscordConfig.ts";
@@ -71,7 +71,7 @@ const GatewayLifecycleLive = Layer.succeed(
   },
 );
 
-const DiscordLayer = DiscordIxLive.pipe(
+const DiscordLayer = DiscordLive.pipe(
   Layer.provideMerge(NodeHttpClient.layerUndici),
   Layer.provide([GatewaySocketLive, GatewayLifecycleLive, DiscordConfigLayer]),
 );
