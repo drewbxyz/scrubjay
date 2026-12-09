@@ -1,5 +1,6 @@
-import { Discord, Ix } from "dfx";
+import { Discord, type DiscordREST, Ix } from "dfx";
 import { Effect } from "effect";
+import type { Database } from "../db/Database.js";
 import {
   addChannelFilter,
   channelFilters,
@@ -69,110 +70,117 @@ const filterResponse = Effect.fnUntraced(function* (
   };
 });
 
-const command = Ix.global(
-  managementCommand(
-    "filter",
-    "Manage species filters for this channel",
-    "species",
-    "Search the eBird taxonomy by name or code, including subspecies",
-    {
-      add: "Filter future alerts for a species or subspecies in this channel",
-      list: "List this channel’s species filters",
-      remove: "Resume alerts for a filtered species",
-    },
-  ),
-  Effect.gen(function* () {
-    const interaction = yield* Ix.Interaction;
-    if (
-      interaction.type !== Discord.InteractionTypes.APPLICATION_COMMAND ||
-      interaction.data.type !== Discord.ApplicationCommandType.CHAT
-    )
-      return yield* new UnsupportedInteraction();
-    const options = managementOptions(interaction.data, "species");
-    if (!options) return yield* new UnsupportedInteraction();
-    const channelId = interaction.channel?.id;
-    if (!hasAdministrator(interaction) || !channelId)
-      return permissionDenied("filters");
-    return yield* deferredReply(
-      `filter ${options.action}`,
-      filterResponse(
-        channelId,
-        options.action,
-        options.input?.value.trim() ?? "",
-      ),
-    );
-  }),
+const definition = managementCommand(
+  "filter",
+  "Manage species filters for this channel",
+  "species",
+  "Search the eBird taxonomy by name or code, including subspecies",
+  {
+    add: "Filter future alerts for a species or subspecies in this channel",
+    list: "List this channel’s species filters",
+    remove: "Resume alerts for a filtered species",
+  },
 );
 
-const autocomplete = Ix.autocomplete(
-  Ix.option("filter", "species"),
-  Effect.gen(function* () {
-    const interaction = yield* Ix.Interaction;
-    if (
-      interaction.type !==
-      Discord.InteractionTypes.APPLICATION_COMMAND_AUTOCOMPLETE
-    )
-      return yield* new UnsupportedInteraction();
-    const options = managementOptions(interaction.data, "species");
-    if (!options?.input?.focused || options.action === "list")
-      return yield* new UnsupportedInteraction();
-    const channelId = interaction.channel?.id;
-    if (!hasAdministrator(interaction) || !channelId)
-      return autocompleteReply([]);
-    const {
-      action,
-      input: { value },
-    } = options;
-    if (action === "remove")
-      return autocompleteReply(
-        suggestSpecies(
-          value,
-          yield* channelFilters(channelId),
-          ({ id }) => `filter:${id}`,
-        ),
-      );
-    const taxonomy = yield* Taxonomy;
-    const catalog = taxonomy.entries();
-    const code = ({ speciesCode }: { speciesCode: string }) => speciesCode;
-    if (value.trim()) {
-      const matches = suggestSpecies(value, catalog.values(), code);
-      if (matches.length) return autocompleteReply(matches);
-    }
-    const recent = yield* recentChannelSpecies(channelId);
-    recent.sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime());
+const handleCommand = Effect.gen(function* () {
+  const interaction = yield* Ix.Interaction;
+  if (
+    interaction.type !== Discord.InteractionTypes.APPLICATION_COMMAND ||
+    interaction.data.type !== Discord.ApplicationCommandType.CHAT
+  )
+    return yield* new UnsupportedInteraction();
+  const options = managementOptions(interaction.data, "species");
+  if (!options) return yield* new UnsupportedInteraction();
+  const channelId = interaction.channel?.id;
+  if (!hasAdministrator(interaction) || !channelId)
+    return permissionDenied("filters");
+  return yield* deferredReply(
+    `filter ${options.action}`,
+    filterResponse(
+      channelId,
+      options.action,
+      options.input?.value.trim() ?? "",
+    ),
+  );
+});
+
+const handleAutocomplete = Effect.gen(function* () {
+  const interaction = yield* Ix.Interaction;
+  if (
+    interaction.type !==
+    Discord.InteractionTypes.APPLICATION_COMMAND_AUTOCOMPLETE
+  )
+    return yield* new UnsupportedInteraction();
+  const options = managementOptions(interaction.data, "species");
+  if (!options?.input?.focused || options.action === "list")
+    return yield* new UnsupportedInteraction();
+  const channelId = interaction.channel?.id;
+  if (!hasAdministrator(interaction) || !channelId)
+    return autocompleteReply([]);
+  const {
+    action,
+    input: { value },
+  } = options;
+  if (action === "remove")
     return autocompleteReply(
       suggestSpecies(
         value,
-        recent.map((entry) => catalog.get(entry.speciesCode) ?? entry),
-        code,
+        yield* channelFilters(channelId),
+        ({ id }) => `filter:${id}`,
       ),
     );
-  }),
-);
+  const taxonomy = yield* Taxonomy;
+  const catalog = taxonomy.entries();
+  const code = ({ speciesCode }: { speciesCode: string }) => speciesCode;
+  if (value.trim()) {
+    const matches = suggestSpecies(value, catalog.values(), code);
+    if (matches.length) return autocompleteReply(matches);
+  }
+  const recent = yield* recentChannelSpecies(channelId);
+  recent.sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime());
+  return autocompleteReply(
+    suggestSpecies(
+      value,
+      recent.map((entry) => catalog.get(entry.speciesCode) ?? entry),
+      code,
+    ),
+  );
+});
 
-const component = Ix.messageComponent(
-  Ix.idRegex(FILTER_PAGE),
-  Effect.gen(function* () {
-    const interaction = yield* Ix.Interaction;
-    if (
-      interaction.type !== Discord.InteractionTypes.MESSAGE_COMPONENT ||
-      interaction.data.component_type !== Discord.MessageComponentTypes.BUTTON
+const handleComponent = Effect.gen(function* () {
+  const interaction = yield* Ix.Interaction;
+  if (
+    interaction.type !== Discord.InteractionTypes.MESSAGE_COMPONENT ||
+    interaction.data.component_type !== Discord.MessageComponentTypes.BUTTON
+  )
+    return yield* new UnsupportedInteraction();
+  if (!hasAdministrator(interaction)) return permissionDenied("filters");
+  const requested = Number(FILTER_PAGE.exec(interaction.data.custom_id)?.[1]);
+  const page = Number.isSafeInteger(requested) ? requested : 0;
+  return yield* deferredReply(
+    "onFilterListNav",
+    Effect.map(channelFilters(interaction.channel.id), (filters) =>
+      filterListView(filters, page),
+    ),
+    true,
+  );
+});
+
+export const filterInteractions = Effect.gen(function* () {
+  const context = yield* Effect.context<Database | Taxonomy | DiscordREST>();
+
+  return Ix.builder
+    .add(Ix.global(definition, Effect.provide(handleCommand, context)))
+    .add(
+      Ix.autocomplete(
+        Ix.option("filter", "species"),
+        Effect.provide(handleAutocomplete, context),
+      ),
     )
-      return yield* new UnsupportedInteraction();
-    if (!hasAdministrator(interaction)) return permissionDenied("filters");
-    const requested = Number(FILTER_PAGE.exec(interaction.data.custom_id)?.[1]);
-    const page = Number.isSafeInteger(requested) ? requested : 0;
-    return yield* deferredReply(
-      "onFilterListNav",
-      Effect.map(channelFilters(interaction.channel.id), (filters) =>
-        filterListView(filters, page),
+    .add(
+      Ix.messageComponent(
+        Ix.idRegex(FILTER_PAGE),
+        Effect.provide(handleComponent, context),
       ),
-      true,
     );
-  }),
-);
-
-export const filterInteractions = Ix.builder
-  .add(command)
-  .add(autocomplete)
-  .add(component);
+});

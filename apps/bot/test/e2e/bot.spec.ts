@@ -167,8 +167,7 @@ it.each([
   [false, "Join Birding \\*Help\\* Desk: <https://discord.gg/fixture-support>"],
   [true, "Something went wrong running that command."],
 ])("defers /support privately and handles invite permission denial (%s)", async (deny, content) => {
-  // Exercise a configured bot on both registration routes.
-  const bot = await startBot(supportChannelId, deny, deny);
+  const bot = await startBot(supportChannelId, deny);
   expect(bot.registeredCommands()).toContainEqual(
     expect.objectContaining({ name: "support", type: 1 }),
   );
@@ -208,7 +207,7 @@ it.each([
   " ",
   "https://example.com/invite",
 ])("does not register /support without a valid channel ID (%s)", async (target) => {
-  const bot = await startBot(target, false, true);
+  const bot = await startBot(target);
   expect(bot.registeredCommands()).not.toContainEqual(
     expect.objectContaining({ name: "support" }),
   );

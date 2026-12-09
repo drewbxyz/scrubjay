@@ -1,5 +1,5 @@
 import { Discord, DiscordREST, Ix } from "dfx";
-import { Cause, Effect, Option } from "effect";
+import { Cause, type Context, Effect, Layer, Option } from "effect";
 import {
   InvalidRegionError,
   RegionNotAllowedError,
@@ -11,9 +11,7 @@ const MENTIONS = { parse: [] };
 const afterAck = Symbol("afterAck");
 
 type DeferredReply = Discord.CreateInteractionResponseRequest & {
-  [afterAck]?: (
-    interaction: Discord.APIInteraction,
-  ) => Effect.Effect<void, never, DiscordREST>;
+  [afterAck]?: Effect.Effect<void, never, never>;
 };
 type MessageUpdate = Discord.IncomingWebhookUpdateRequestPartial;
 
@@ -40,7 +38,8 @@ export const deferredReply = <E, R>(
   update = false,
 ) =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<R>();
+    const context = yield* Effect.context<R | DiscordREST>();
+    const interaction = yield* Ix.Interaction;
     const payload = update
       ? Ix.response({ type: CALLBACK.DEFERRED_UPDATE_MESSAGE })
       : {
@@ -49,71 +48,81 @@ export const deferredReply = <E, R>(
         };
     const response: DeferredReply = {
       ...payload,
-      [afterAck]: (interaction) =>
-        Effect.gen(function* () {
-          const rest = yield* DiscordREST;
-          const edit = (message: MessageUpdate) =>
-            rest.updateOriginalWebhookMessage(
-              interaction.application_id,
-              interaction.token,
-              {
-                payload: { allowed_mentions: MENTIONS, ...message },
-              },
-            );
-          yield* render.pipe(Effect.provide(context), Effect.flatMap(edit));
-        }).pipe(
-          withCommandTelemetry(name),
-          Effect.catchCause((cause) =>
-            Effect.gen(function* () {
-              if (Cause.hasInterruptsOnly(cause))
-                return yield* Effect.interrupt;
-              yield* Effect.logError("Discord command failed", cause);
-              const error = Option.getOrUndefined(Cause.findErrorOption(cause));
-              const content =
-                error instanceof InvalidRegionError ||
-                error instanceof RegionNotAllowedError
-                  ? error.message
-                  : "Something went wrong running that command.";
-              const rest = yield* DiscordREST;
-              yield* rest
-                .updateOriginalWebhookMessage(
-                  interaction.application_id,
-                  interaction.token,
-                  {
-                    payload: {
-                      allowed_mentions: MENTIONS,
-                      components: [],
-                      content,
-                      embeds: [],
-                    },
+      [afterAck]: Effect.gen(function* () {
+        const rest = yield* DiscordREST;
+        const edit = (message: MessageUpdate) =>
+          rest.updateOriginalWebhookMessage(
+            interaction.application_id,
+            interaction.token,
+            {
+              payload: { allowed_mentions: MENTIONS, ...message },
+            },
+          );
+        yield* render.pipe(Effect.provide(context), Effect.flatMap(edit));
+      }).pipe(
+        withCommandTelemetry(name),
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            if (Cause.hasInterruptsOnly(cause)) return yield* Effect.interrupt;
+            yield* Effect.logError("Discord command failed", cause);
+            const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+            const content =
+              error instanceof InvalidRegionError ||
+              error instanceof RegionNotAllowedError
+                ? error.message
+                : "Something went wrong running that command.";
+            const rest = yield* DiscordREST;
+            yield* rest
+              .updateOriginalWebhookMessage(
+                interaction.application_id,
+                interaction.token,
+                {
+                  payload: {
+                    allowed_mentions: MENTIONS,
+                    components: [],
+                    content,
+                    embeds: [],
                   },
-                )
-                .pipe(
-                  Effect.catch((failure) =>
-                    Effect.logError(
-                      "Failed to send command error reply",
-                      failure,
-                    ),
+                },
+              )
+              .pipe(
+                Effect.catch((failure) =>
+                  Effect.logError(
+                    "Failed to send command error reply",
+                    failure,
                   ),
-                );
-            }),
-          ),
+                ),
+              );
+          }),
         ),
+        Effect.provide(context),
+      ),
     };
     return response;
   });
 
-export const sendInteractionResponse = (
-  interaction: Discord.APIInteraction,
-  response: DeferredReply,
+// dfx expects JSON for callbacks. Request it and run any deferred work only
+// after Discord acknowledges the interaction.
+export const withInteractionCallbacks = (
+  rest: Context.Service.Shape<typeof DiscordREST>,
 ) =>
-  Effect.gen(function* () {
-    const rest = yield* DiscordREST;
-    const { [afterAck]: followUp, ...payload } = response;
-    yield* rest.createInteractionResponse(interaction.id, interaction.token, {
-      // dfx expects JSON rather than Discord's default 204 response.
-      params: { with_response: true },
-      payload,
-    });
-    if (followUp) yield* followUp(interaction);
-  });
+  ({
+    ...rest,
+    createInteractionResponse: (id, token, options) =>
+      Effect.gen(function* () {
+        const { [afterAck]: followUp, ...payload } =
+          options.payload as DeferredReply;
+        const result = yield* rest.createInteractionResponse(id, token, {
+          ...options,
+          params: { ...options.params, with_response: true },
+          payload,
+        });
+        if (followUp) yield* followUp;
+        return result;
+      }),
+  }) satisfies Context.Service.Shape<typeof DiscordREST>;
+
+export const InteractionCallbacksLive = Layer.effect(
+  DiscordREST,
+  Effect.map(DiscordREST, withInteractionCallbacks),
+);

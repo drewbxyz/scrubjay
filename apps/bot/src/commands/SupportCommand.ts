@@ -29,16 +29,20 @@ const createSupportInvite = (channelId: string) =>
 
 export const supportInteractions = Effect.gen(function* () {
   const channelId = yield* supportChannelConfig;
-  return channelId
-    ? Ix.builder.add(
-        Ix.global(
-          {
-            description: "Get an invite to the ScrubJay support server",
-            name: "support",
-            type: Discord.ApplicationCommandType.CHAT,
-          },
-          deferredReply("support", createSupportInvite(channelId)),
-        ),
-      )
-    : Ix.builder;
+  if (!channelId) return Ix.builder;
+  const rest = yield* DiscordREST;
+  return Ix.builder.add(
+    Ix.global(
+      {
+        description: "Get an invite to the ScrubJay support server",
+        name: "support",
+        type: Discord.ApplicationCommandType.CHAT,
+      },
+      Effect.provideService(
+        deferredReply("support", createSupportInvite(channelId)),
+        DiscordREST,
+        rest,
+      ),
+    ),
+  );
 });

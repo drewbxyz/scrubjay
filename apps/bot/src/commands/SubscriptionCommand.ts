@@ -1,5 +1,6 @@
-import { Discord, Ix } from "dfx";
+import { Discord, type DiscordREST, Ix } from "dfx";
 import { Effect } from "effect";
+import type { Database } from "../db/Database.js";
 import { isAllowedEBirdState } from "../ebird/AllowedStates.js";
 import {
   subscriptionRegionLabel,
@@ -26,134 +27,139 @@ import {
 const PAGE_COMPONENT = /^subscription\/list\/(nav|remove)\/(-?\d+)$/;
 const COMPONENT = Discord.MessageComponentTypes;
 
-export const subscriptionCommand = Ix.global(
-  managementCommand(
-    "subscription",
-    "Manage ScrubJay subscriptions for a channel",
-    "region",
-    "County or state name, or an eBird region code",
-    {
-      add: "Add a ScrubJay subscription to the channel",
-      list: "List active ScrubJay subscriptions for the channel",
-      remove: "Remove a ScrubJay subscription from the channel",
-    },
-  ),
-  Effect.gen(function* () {
-    const interaction = yield* Ix.Interaction;
-    if (
-      interaction.type !== Discord.InteractionTypes.APPLICATION_COMMAND ||
-      interaction.data.type !== Discord.ApplicationCommandType.CHAT
-    )
-      return yield* new UnsupportedInteraction();
-    const options = managementOptions(interaction.data, "region");
-    if (!options) return yield* new UnsupportedInteraction();
-    const channelId = interaction.channel?.id;
-    if (!hasAdministrator(interaction) || !channelId)
-      return permissionDenied("subscriptions");
-    const { action, input } = options;
+export const subscriptionDefinition = managementCommand(
+  "subscription",
+  "Manage ScrubJay subscriptions for a channel",
+  "region",
+  "County or state name, or an eBird region code",
+  {
+    add: "Add a ScrubJay subscription to the channel",
+    list: "List active ScrubJay subscriptions for the channel",
+    remove: "Remove a ScrubJay subscription from the channel",
+  },
+);
 
-    return yield* deferredReply(
-      `subscription ${action}`,
-      Effect.gen(function* () {
-        if (action === "list")
-          return subscriptionListView(yield* subscriptionPage(channelId, 0));
+const handleCommand = Effect.gen(function* () {
+  const interaction = yield* Ix.Interaction;
+  if (
+    interaction.type !== Discord.InteractionTypes.APPLICATION_COMMAND ||
+    interaction.data.type !== Discord.ApplicationCommandType.CHAT
+  )
+    return yield* new UnsupportedInteraction();
+  const options = managementOptions(interaction.data, "region");
+  if (!options) return yield* new UnsupportedInteraction();
+  const channelId = interaction.channel?.id;
+  if (!hasAdministrator(interaction) || !channelId)
+    return permissionDenied("subscriptions");
+  const { action, input } = options;
 
-        const value = input?.value;
-        if (value === undefined)
-          return yield* new InvalidRegionError({ regionCode: "" });
-        const label = subscriptionRegionLabel(value);
-        if (action === "add") {
-          const created = yield* subscribe(channelId, value);
-          const code = value.trim().toUpperCase();
-          const displayRegion = label === code ? code : `${label} (${code})`;
-          return {
-            content: created
-              ? `Subscribed to eBird observations for ${displayRegion}.`
-              : `You are already subscribed to eBird observations for ${displayRegion}.`,
-          };
-        }
+  return yield* deferredReply(
+    `subscription ${action}`,
+    Effect.gen(function* () {
+      if (action === "list")
+        return subscriptionListView(yield* subscriptionPage(channelId, 0));
 
-        const deleted = yield* unsubscribe(channelId, value);
+      const value = input?.value;
+      if (value === undefined)
+        return yield* new InvalidRegionError({ regionCode: "" });
+      const label = subscriptionRegionLabel(value);
+      if (action === "add") {
+        const created = yield* subscribe(channelId, value);
+        const code = value.trim().toUpperCase();
+        const displayRegion = label === code ? code : `${label} (${code})`;
         return {
-          content: deleted
-            ? `Unsubscribed from eBird observations for ${label}.`
-            : `This channel has no subscription for ${label}.`,
+          content: created
+            ? `Subscribed to eBird observations for ${displayRegion}.`
+            : `You are already subscribed to eBird observations for ${displayRegion}.`,
         };
-      }),
-    );
-  }),
-);
+      }
 
-const autocomplete = Ix.autocomplete(
-  Ix.option("subscription", "region"),
-  Effect.gen(function* () {
-    const interaction = yield* Ix.Interaction;
-    if (
-      interaction.type !==
-      Discord.InteractionTypes.APPLICATION_COMMAND_AUTOCOMPLETE
-    )
-      return yield* new UnsupportedInteraction();
-    const options = managementOptions(interaction.data, "region");
-    if (!options?.input?.focused || options.action === "list")
-      return yield* new UnsupportedInteraction();
-    if (!hasAdministrator(interaction)) return autocompleteReply([]);
-    const { action, input } = options;
-    if (action === "add")
-      return autocompleteReply(
-        suggestSubscriptionRegions(input.value, yield* isAllowedEBirdState),
-      );
-    const channelId = interaction.channel?.id;
+      const deleted = yield* unsubscribe(channelId, value);
+      return {
+        content: deleted
+          ? `Unsubscribed from eBird observations for ${label}.`
+          : `This channel has no subscription for ${label}.`,
+      };
+    }),
+  );
+});
+
+const handleAutocomplete = Effect.gen(function* () {
+  const interaction = yield* Ix.Interaction;
+  if (
+    interaction.type !==
+    Discord.InteractionTypes.APPLICATION_COMMAND_AUTOCOMPLETE
+  )
+    return yield* new UnsupportedInteraction();
+  const options = managementOptions(interaction.data, "region");
+  if (!options?.input?.focused || options.action === "list")
+    return yield* new UnsupportedInteraction();
+  if (!hasAdministrator(interaction)) return autocompleteReply([]);
+  const { action, input } = options;
+  if (action === "add")
     return autocompleteReply(
-      channelId
-        ? suggestRemovalRegions(
-            input.value,
-            yield* activeSubscriptionRegionCodes(channelId),
-          )
-        : [],
+      suggestSubscriptionRegions(input.value, yield* isAllowedEBirdState),
     );
-  }),
-);
-
-const component = Ix.messageComponent(
-  Ix.idRegex(PAGE_COMPONENT),
-  Effect.gen(function* () {
-    const interaction = yield* Ix.Interaction;
-    if (interaction.type !== Discord.InteractionTypes.MESSAGE_COMPONENT)
-      return yield* new UnsupportedInteraction();
-    const { data } = interaction;
-    const match = PAGE_COMPONENT.exec(data.custom_id);
-    const operation = match?.[1];
-    if (
-      (operation !== "nav" || data.component_type !== COMPONENT.BUTTON) &&
-      (operation !== "remove" ||
-        data.component_type !== COMPONENT.STRING_SELECT)
-    )
-      return yield* new UnsupportedInteraction();
-    if (!hasAdministrator(interaction))
-      return permissionDenied("subscriptions");
-
-    const requested = Number(match?.[2]);
-    const page = Number.isSafeInteger(requested) ? requested : 0;
-    return yield* deferredReply(
-      operation === "nav"
-        ? "onSubscriptionListNav"
-        : "onSubscriptionListRemove",
-      Effect.gen(function* () {
-        if (
-          data.component_type === COMPONENT.STRING_SELECT &&
-          data.values[0] !== undefined
+  const channelId = interaction.channel?.id;
+  return autocompleteReply(
+    channelId
+      ? suggestRemovalRegions(
+          input.value,
+          yield* activeSubscriptionRegionCodes(channelId),
         )
-          yield* unsubscribe(interaction.channel.id, data.values[0]);
-        return subscriptionListView(
-          yield* subscriptionPage(interaction.channel.id, page),
-        );
-      }),
-      true,
-    );
-  }),
-);
+      : [],
+  );
+});
 
-export const subscriptionInteractions = Ix.builder
-  .add(subscriptionCommand)
-  .add(autocomplete)
-  .add(component);
+const handleComponent = Effect.gen(function* () {
+  const interaction = yield* Ix.Interaction;
+  if (interaction.type !== Discord.InteractionTypes.MESSAGE_COMPONENT)
+    return yield* new UnsupportedInteraction();
+  const { data } = interaction;
+  const match = PAGE_COMPONENT.exec(data.custom_id);
+  const operation = match?.[1];
+  if (
+    (operation !== "nav" || data.component_type !== COMPONENT.BUTTON) &&
+    (operation !== "remove" || data.component_type !== COMPONENT.STRING_SELECT)
+  )
+    return yield* new UnsupportedInteraction();
+  if (!hasAdministrator(interaction)) return permissionDenied("subscriptions");
+
+  const requested = Number(match?.[2]);
+  const page = Number.isSafeInteger(requested) ? requested : 0;
+  return yield* deferredReply(
+    operation === "nav" ? "onSubscriptionListNav" : "onSubscriptionListRemove",
+    Effect.gen(function* () {
+      if (
+        data.component_type === COMPONENT.STRING_SELECT &&
+        data.values[0] !== undefined
+      )
+        yield* unsubscribe(interaction.channel.id, data.values[0]);
+      return subscriptionListView(
+        yield* subscriptionPage(interaction.channel.id, page),
+      );
+    }),
+    true,
+  );
+});
+
+export const subscriptionInteractions = Effect.gen(function* () {
+  const context = yield* Effect.context<Database | DiscordREST>();
+
+  return Ix.builder
+    .add(
+      Ix.global(subscriptionDefinition, Effect.provide(handleCommand, context)),
+    )
+    .add(
+      Ix.autocomplete(
+        Ix.option("subscription", "region"),
+        Effect.provide(handleAutocomplete, context),
+      ),
+    )
+    .add(
+      Ix.messageComponent(
+        Ix.idRegex(PAGE_COMPONENT),
+        Effect.provide(handleComponent, context),
+      ),
+    );
+});

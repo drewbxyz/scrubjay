@@ -33,7 +33,7 @@ docker compose up -d postgres
 cp apps/bot/.env.example apps/bot/.env
 ```
 
-Set a development bot token in `apps/bot/.env`. Set `DEVELOPMENT_GUILD_ID` to register slash commands in your test server. Without it, commands are registered globally for that Discord application.
+Set a token for a **separate development Discord application** in `apps/bot/.env`. ScrubJay registers slash commands globally for the configured application, so do not use the production bot token for local development.
 
 ```sh
 pnpm dev

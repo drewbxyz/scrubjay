@@ -22,14 +22,8 @@ export const supportChannelId = "456789012345678901";
 export const supportInvitePath = `/api/v10/channels/${supportChannelId}/invites`;
 export const supportReplyPath = `/api/v10/webhooks/${applicationId}/support/messages/@original`;
 
-export async function startBot(
-  supportTarget?: string,
-  denyInvite = false,
-  globalCommands = false,
-) {
-  const registrationPath = globalCommands
-    ? `/api/v10/applications/${applicationId}/commands`
-    : `/api/v10/applications/${applicationId}/guilds/${guildId}/commands`;
+export async function startBot(supportTarget?: string, denyInvite = false) {
+  const registrationPath = `/api/v10/applications/${applicationId}/commands`;
   const { db, pool } = await createTestDb({ migrated: false });
   const received: { method?: string; path?: string; body: unknown }[] = [];
   const unexpected: string[] = [];
@@ -213,7 +207,6 @@ export async function startBot(
       cwd: new URL(".", import.meta.url),
       env: {
         DATABASE_URL: pool.options.connectionString,
-        ...(globalCommands ? {} : { DEVELOPMENT_GUILD_ID: guildId }),
         DISCORD_API_BASE_URL: `${fixtureUrl}/api/v10`,
         DISCORD_BOT_TOKEN: token,
         DISCORD_GATEWAY_URL: gatewayUrl,
@@ -281,9 +274,10 @@ export async function startBot(
       const response = await fetch(healthUrl);
       expect(response.status, output.join("\n")).toBe(200);
       await response.arrayBuffer();
-      expect(registeredCommands()).toBeDefined();
+      expect(registeredCommands(), output.join("\n")).toBeDefined();
     },
-    { timeout: 5_000 },
+    // dfx debounces registration for five seconds.
+    { timeout: 12_000 },
   );
   return bot;
 }
